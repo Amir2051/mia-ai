@@ -438,3 +438,49 @@ This section records a fresh read-only repository check on 2026-11-28. It supers
 3. Review and merge the test-only PR #30 and the scope-health-check PR #29 only after the normal maintainer review; then verify the merged main CI.
 4. For PR #25, replace process-local BackgroundTasks with durable worker/lease/retry/stale-job recovery before claiming restart-safe execution.
 5. Run real Shopify development-store acceptance for authentication, product/CSV/publishing, webhooks/GDPR, billing, and provider integrations.
+
+
+## Engineering update — 2026-11-29
+
+This checkpoint records a fresh read-only GitHub verification. It distinguishes the latest CI-tested documentation commit from this new handoff edit and does not claim application or production changes.
+
+### PR #31 — latest CI confirmation
+
+- Before this handoff edit, PR #31 was at documentation commit `43ca5406c5ae6643e8814ef98328c99947f9989b`.
+- CI #363 (2026-11-28) completed successfully on that exact commit: all three jobs passed.
+  - Backend: **285 passed, 3 warnings**.
+  - Frontend: **17 passed**.
+  - Production-only npm audit: **0 vulnerabilities**.
+  - Full npm audit: **0 vulnerabilities**.
+  - Production Docker image build: **passed**.
+- This is documentation-branch CI evidence. It does not add application-code verification beyond the test suite already run by that workflow.
+- This November 29 handoff edit creates a new documentation commit. The new commit has not yet been tested by CI; do not describe it as green until a run on its exact SHA completes.
+
+### PR #27 — review-state correction
+
+- PR #27 remains open, draft, mergeable, and unmerged at the last recorded code head `400500b193c360ae54f7eaea460547f5282d0862`; CI #360 passed on that exact head.
+- GitHub currently returns **26 inline review threads, all 26 resolved** (17 marked outdated). This is a thread-resolution count, not an approval.
+- Recorded PR review submissions contain no independent `APPROVED` review. The latest CodeRabbit submission is a `COMMENTED` review from 2026-11-25; the latest owner response is from 2026-11-26.
+- The 2026-11-24 CodeRabbit follow-up and 2026-11-25 note are represented in resolved inline threads. Keep the PR draft until an independent security reviewer approves the complete design and the production-specific checks are completed.
+- CI #360 on the PR #27 head passed all three jobs: backend **316 passed, 3 warnings**; frontend **17 passed**; both npm audit commands **0 vulnerabilities**; migration 0010 upgrade/downgrade/re-upgrade and production Docker build passed.
+
+### Main-branch documentation discrepancy
+
+- Main remains at `59660d53d7c6b3ceeae7a584499e5ad392733fb8`.
+- The `HANDOFF.md` file on main still contains the older November 8 checkpoint. The November 28 and November 29 updates are on PR #31's documentation branch only because PR #31 remains open and unmerged.
+- Do not treat the PR #31 handoff content as already published on main.
+
+### Current release boundary
+
+- No application PR was merged during this check.
+- No production database or production secret was accessed or changed.
+- No Shopify app release or deployment was performed.
+- Production running SHA, applied Alembic revision, role catalog/ACL state, signing-secret provisioning, provider/proxy parameter logging, and live Shopify merchant acceptance remain unverified.
+
+### Next actions
+
+1. Obtain independent security approval for PR #27 and complete production-specific database/secret/logging verification before migration 0010 is considered for deployment.
+2. Have a repository administrator enable and verify main branch protection; the last recorded check on 2026-11-28 showed protection disabled and no repository rulesets.
+3. Review PR #30 and PR #29 through normal maintainer review, then verify main CI after any merge.
+4. Replace PR #25's process-local FastAPI `BackgroundTasks` with durable worker execution, leases, retries, and stale-job recovery before claiming restart-safe campaign execution.
+5. Complete real Shopify development-store acceptance for authentication, products/CSV/publishing, webhooks/GDPR, billing, and provider integrations.
