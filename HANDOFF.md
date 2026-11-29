@@ -454,7 +454,7 @@ This checkpoint records a fresh read-only GitHub verification. It distinguishes 
   - Full npm audit: **0 vulnerabilities**.
   - Production Docker image build: **passed**.
 - This is documentation-branch CI evidence. It does not add application-code verification beyond the test suite already run by that workflow.
-- This November 29 handoff edit creates a new documentation commit. The new commit has not yet been tested by CI; do not describe it as green until a run on its exact SHA completes.
+- This November 29 handoff edit created commit `b8ff8e54b99bf238d980460145ab2fc4feb5e18a`. CI #364 subsequently completed successfully on that exact SHA: all three jobs passed; backend **285 passed, 3 warnings**; frontend **17 passed**; production-only and full npm audits **0 vulnerabilities**; production Docker build **passed**. The follow-up note in this commit is a new documentation-only change and is not covered by CI #364.
 
 ### PR #27 — review-state correction
 
