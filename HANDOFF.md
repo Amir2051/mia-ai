@@ -484,3 +484,50 @@ This checkpoint records a fresh read-only GitHub verification. It distinguishes 
 3. Review PR #30 and PR #29 through normal maintainer review, then verify main CI after any merge.
 4. Replace PR #25's process-local FastAPI `BackgroundTasks` with durable worker execution, leases, retries, and stale-job recovery before claiming restart-safe campaign execution.
 5. Complete real Shopify development-store acceptance for authentication, products/CSV/publishing, webhooks/GDPR, billing, and provider integrations.
+
+
+## Engineering update — 2026-11-30
+
+This checkpoint records a fresh GitHub source and workflow-log review. It does not imply any application merge, Shopify release, production access, migration, or deployment.
+
+### Repository and handoff location
+
+- The default branch remains at `59660d53d7c6b3ceeae7a584499e5ad392733fb8` (commit dated 2026-11-10). The latest main-branch `HANDOFF.md` still contains the November 8 checkpoint.
+- PR #31's branch `docs/verified-handoff-2026-11-23` is 16 commits ahead and 0 behind main. The comparison reports one changed file, `HANDOFF.md`; this branch has not published its newer checkpoint to main.
+- Before this November 30 entry, PR #31 head was `3fc9bbbd6c7637fe54ddb8e285c7fe02a03eff7d`. CI #365 (2026-11-29) passed all three jobs on that exact commit:
+  - Backend: **285 passed, 3 warnings**.
+  - Frontend: **17 passed** across 3 test files.
+  - Production-only npm audit: **0 vulnerabilities**.
+  - Full npm audit: **0 vulnerabilities**.
+  - Docker job: **passed**.
+- The backend and frontend test/audit counts above were checked in the actual workflow job logs. This new documentation commit is not covered by CI #365; a new workflow run must pass before this checkpoint itself is called CI-verified.
+
+### PR #27 — PostgreSQL security review
+
+- PR #27 remains open and unmerged at code head `400500b193c360ae54f7eaea460547f5282d0862`. CI #360 passed all three jobs on that exact head.
+- The backend workflow log confirms **316 passed, 3 warnings**. The log also shows migration 0010 upgraded from 0009, downgraded to 0009, and upgraded again. Frontend and Docker jobs both completed successfully; the PR's recorded audit result is 0 npm vulnerabilities.
+- GitHub currently returns **26 inline review threads, all 26 resolved**, with no unresolved threads. This is not a security approval: the recorded review submissions are COMMENTED, and there is no independent human APPROVED review. The latest CodeRabbit review submission is dated 2026-11-25; the latest owner response is dated 2026-11-26.
+- I rechecked the 2026-11-24 policy-performance suggestion. The current migration already wraps tenant and scheduler policy helper calls in scalar subqueries (including shops, tenant tables, and scheduled_reports), so no further code change was needed for that finding.
+- The branch remains a proposed migration only. Main's current migration head is still `0009_privacy_audit_purge`. Do not apply migration 0010 before independent review and direct production verification.
+
+### Additional source checks
+
+- Shopify manifest: `shopify.app.toml` still declares `https://mia.drivenest.info/auth/callback`. The main auth router exposes `/login-url`, `/session`, and `/logout` under its mounted prefix; no matching `/auth/callback` handler was found in that router. This may be unused legacy configuration under managed installation and embedded ID-token exchange. Validate with a real development-store install/reinstall before changing it.
+- Billing router: main exposes `GET /api/billing/status` and `POST /api/billing/subscribe`. The billing service implements subscription creation and live active-subscription lookup. The `app_subscriptions/update` webhook currently records audit metadata. No in-app cancellation route or `appSubscriptionCancel` mutation was found in the reviewed router/service. Confirm the intended merchant cancellation UX; if Mia promises cancellation inside the app, add and test that flow. Shopify Admin-side cancellation and live status re-query should not be confused with an app-side cancellation feature.
+- The last recorded PR #25 implementation still uses FastAPI process-local `BackgroundTasks`; persisted job rows alone do not establish restart durability. Durable worker execution, leases, retries, and stale-job recovery remain required before describing campaign jobs as restart-safe.
+
+### Governance and production boundary
+
+- The last direct branch-protection check recorded on 2026-11-28 reported `main.protected = false` and no repository rulesets. This setting was not re-queried in this run. Repository metadata confirms the connected account has admin permission, but the available GitHub actions do not expose a branch-protection write operation.
+- No production database or secret was accessed or changed. The production running SHA, applied Alembic revision, PostgreSQL role catalog/ACLs, signing-secret provisioning, provider/proxy parameter logging, live Shopify install, and merchant acceptance remain unverified.
+- No application PR was merged, no Shopify app configuration was released, and no production deployment was performed.
+
+### Next actions
+
+1. Obtain an independent security review and explicit approval of PR #27; retain the production role, database identity, signing-secret, parameter-logging, and rollback checks as deployment gates.
+2. Have an administrator enable and verify main branch protection with required backend, frontend, Docker, and independent-review checks.
+3. Complete normal maintainer review of PR #30 (GDPR redaction regression) and PR #29 (publication-scope health check), then verify main CI after any merge.
+4. Decide whether Mia requires in-app subscription cancellation; if so, implement the Shopify cancellation mutation, endpoint, authorization, webhook/status handling, and regression tests.
+5. Replace PR #25's process-local campaign execution with durable worker/lease/retry/stale-job recovery.
+6. Complete development-store acceptance for authentication, publication scopes, products/CSV, webhooks/GDPR, billing, and provider integrations.
+7. Verify production SHA, Alembic revision, database roles/ACLs, secrets, and parameter logging before any approved migration or release.
