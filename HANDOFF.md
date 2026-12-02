@@ -531,3 +531,76 @@ This checkpoint records a fresh GitHub source and workflow-log review. It does n
 5. Replace PR #25's process-local campaign execution with durable worker/lease/retry/stale-job recovery.
 6. Complete development-store acceptance for authentication, publication scopes, products/CSV, webhooks/GDPR, billing, and provider integrations.
 7. Verify production SHA, Alembic revision, database roles/ACLs, secrets, and parameter logging before any approved migration or release.
+
+
+## Engineering update — 2026-12-02
+
+This checkpoint records a fresh read-only GitHub and source review. It also records one issue-tracking comment made on Issue #32. It does not imply application code was changed, a PR was merged, or production was accessed.
+
+### Main branch and governance — freshly rechecked
+
+- Main remains at `59660d53d7c6b3ceeae7a584499e5ad392733fb8`, committed 2026-11-10. The latest main push-triggered CI is #267 on that exact SHA and completed successfully on 2026-11-10. No later push-triggered main run appears in the first page of the main-branch workflow history.
+- GitHub's main branch endpoint currently reports `protected: false`; the repository rulesets endpoint returns an empty list. This is a fresh 2026-12-02 read, not just the November 28 historical check.
+- Main therefore does not currently enforce required checks or independent review through branch protection. The available connector exposes branch-protection/ruleset reads but no write action; an administrator must configure it.
+- PR #28 is merged (documentation-only, 2026-11-10). PRs #25, #26, #27, #29, #30, and #31 remain open and unmerged. PR #27 remains draft. PR #31 remains non-draft and mergeable.
+- PR #31 remains documentation-only: comparison against main reports 17 commits ahead, 0 behind, and one changed file (`HANDOFF.md`).
+
+### Exact-head CI verification
+
+GitHub check-runs were re-read for each current principal PR head. All three required jobs (backend, frontend, Docker) report completed/success on each exact head:
+
+- PR #25 head `85eef38c40ca0990ccfa5c3188b17565ba41ee07`: backend 288 passed, 3 warnings; frontend and Docker passed. CI #271.
+- PR #26 head `04edf103e0de175734949d1ed3819743c8aa1a63`: backend 285 passed, 3 warnings; frontend and Docker passed. CI #273.
+- PR #27 head `400500b193c360ae54f7eaea460547f5282d0862`: backend 316 passed, 3 warnings; frontend and Docker passed. CI #360. The backend log explicitly shows migration 0010 upgrade from 0009, downgrade to 0009, and re-upgrade to 0010.
+- PR #29 head `4bd375c1fabbcb28471f0a044f0344288dd009c2`: backend 287 passed, 3 warnings; frontend and Docker passed. CI #279.
+- PR #30 head `a227966ab983f4c77a354f8d40938d2966eb80b7`: backend 285 passed, 3 warnings; frontend and Docker passed. CI #339.
+- PR #31 head `988ea83b4011c25dc385e9924f51ed92ddcb8736`: backend 285 passed, 3 warnings; frontend and Docker passed. CI #366. The recorded workflow reports production-only and full npm audits with zero vulnerabilities.
+
+These results apply to the listed PR heads only. They do not establish that the corresponding code is merged or running in production.
+
+### PR #27 — PostgreSQL security review
+
+- GitHub currently returns 26 inline review threads, all 26 resolved.
+- GitHub returns 17 review submissions; every submission is `COMMENTED`. There is no independent `APPROVED` review.
+- PR #27 remains draft, open, unmerged, and undeployed. Main's migration head remains `0009_privacy_audit_purge`; migration `0010_signed_tenant_context` exists only on PR #27.
+- Do not apply migration 0010 before independent security approval and production-specific verification of database roles/ACLs, database identity, signing-secret provisioning, parameter logging, and rollback behavior.
+
+### Task 1 — Shopify authentication
+
+- Fresh source read confirms main's auth router defines `/login-url`, `/session`, and `/logout`; it contains no `/callback` route.
+- `shopify.app.toml` still declares `https://mia.drivenest.info/auth/callback`.
+- This is a configuration/source discrepancy, not proof the embedded managed-install flow is broken. Keep the redirect unchanged until a real development-store install/reinstall verifies the actual flow. Issue #34 remains open.
+
+### Tasks 2–3 — Webhooks/GDPR and products/publishing
+
+- PR #30 remains an unmerged, test-only expansion of shop-redaction cascade coverage. Its exact head has passing backend/frontend/Docker checks; review submissions are comments, not approval.
+- PR #29 remains an unmerged publication-scope health-check correction. Its exact head has passing backend/frontend/Docker checks; its recorded review submission is COMMENTED. The PR corrects the expected-scope diagnostic floor; it does not grant Shopify scopes or release a new app version.
+- Real Shopify webhook delivery, GDPR redaction, publication authorization, and merchant acceptance remain unverified.
+
+### Task 4 — campaign reliability and billing
+
+- PR #25's exact head still dispatches `_execute_full_campaign_job` through FastAPI `BackgroundTasks`. CI #271 passed, but this is not restart-safe execution.
+- Fresh main-source review confirms `SyncJob` has no attempt counter, lease owner/token, lease expiry, or retry scheduling fields.
+- Main `docker-compose.yml` defines only the `mia-ai` API service; it has no separate worker service. `backend/requirements.txt` has no durable queue/worker dependency.
+- Main's current `backend/app/security/rls.py` uses transaction-local `app.shop_domain` / `app.shop_id` GUCs. PR #27's signed-context design remains unmerged. A cross-shop worker must not rely on an unsigned scheduler GUC; resolve the RLS security design before implementing a multi-tenant worker.
+- Issue #32 was created 2026-12-01. On 2026-12-02, a source-verification comment was added documenting the missing lease schema, absent worker container/dependency, current RLS constraint, and recommended implementation order. The issue remains open; no worker code has been implemented.
+- Fresh main-source review confirms billing exposes `GET /api/billing/status` and `POST /api/billing/subscribe`, and the service contains `appSubscriptionCreate` but no `appSubscriptionCancel`. Issue #33 remains open to define whether cancellation must be in-app or handled through Shopify Admin. Do not claim a complete in-app cancellation lifecycle.
+
+### Tasks 6–8 — deployment, governance, and acceptance
+
+- Docker builds passed on the listed PR heads. The production Docker entrypoint runs Alembic migrations at container startup, then launches Uvicorn; Compose currently has only the API service.
+- No production running SHA, applied Alembic revision, PostgreSQL role catalog/ACL state, signing-secret provisioning, or provider/proxy parameter-logging configuration was verified.
+- No live Shopify development-store acceptance, production deployment, post-deployment smoke test, or release sign-off was verified.
+- No production database, secret, or Shopify release was changed during this check.
+
+### Next actions
+
+1. Have a repository administrator enable and verify main branch protection with required backend, frontend, Docker, and independent-review checks.
+2. Obtain independent security approval for PR #27 and complete production-specific role, identity, secret, logging, and rollback review before considering migration 0010.
+3. Complete maintainer review of PR #30 and PR #29; after any merge, verify fresh CI on main and then run development-store GDPR/publication tests.
+4. Resolve the signed-tenant-context dependency, then implement Issue #32 as a separately managed PostgreSQL-backed worker with atomic leases, retry/backoff, stale-worker fencing, graceful shutdown, and real PostgreSQL recovery/isolation tests.
+5. Define the intended cancellation UX and complete Issue #33 if in-app cancellation is required.
+6. Validate the managed-install redirect and embedded session flow under Issue #34 using a real development store.
+7. Verify production runtime SHA, Alembic revision, database roles/ACLs, secrets, and parameter logging before any approved release.
+
+This handoff update is documentation-only. It requires its own CI run; prior CI #366 does not verify this new commit.
