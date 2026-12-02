@@ -17,7 +17,7 @@ def test_analytics_endpoint_returns_paid_net_sales_and_pushes_date_filter(client
                 db.add(Shop(
                     shop_domain=shop_domain,
                     access_token_encrypted="test-placeholder",
-                    scope="read_orders",
+                    scope="read_orders,read_all_orders",
                     is_active=True,
                 ))
                 await db.commit()
@@ -177,3 +177,21 @@ def test_analytics_endpoint_exposes_period_comparison_for_default_dashboard(clie
     assert comparison["current"]["net_sales"] == 80.0
     assert comparison["previous"]["net_sales"] == 45.0
     assert comparison["change_percent"]["net_sales"] == 77.8
+
+
+def test_analytics_coverage_warning_for_old_range_without_read_all_orders():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from app.routers.analytics import _coverage_warning
+
+    old_date = (datetime.now(timezone.utc).date() - timedelta(days=61)).isoformat()
+    warning = _coverage_warning(
+        SimpleNamespace(scope="read_orders"),
+        old_date,
+        old_date,
+        True,
+    )
+
+    assert warning is not None
+    assert "most recent 60 days" in warning
