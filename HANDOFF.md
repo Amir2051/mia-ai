@@ -603,4 +603,13 @@ These results apply to the listed PR heads only. They do not establish that the 
 6. Validate the managed-install redirect and embedded session flow under Issue #34 using a real development store.
 7. Verify production runtime SHA, Alembic revision, database roles/ACLs, secrets, and parameter logging before any approved release.
 
-This handoff update is documentation-only. It requires its own CI run; prior CI #366 does not verify this new commit.
+### CI follow-up — 2026-12-02
+
+- CI #367 ran on the December 2 handoff commit `21f8bdcc1ccbbf2de03c3a3853ffc3f72a00d749` and failed:
+  - Backend: **284 passed, 1 failed, 3 warnings**. The failing test was `test_analytics_endpoint_returns_paid_net_sales_and_pushes_date_filter`; its hard-coded 2026-10-01 range is now older than the 60-day cutoff while the fixture grants only `read_orders`. The route's coverage warning is correct; the fixture expectation is stale.
+  - Frontend: lint, **17 tests**, and production build passed, but the production-only npm audit failed because `react-router` / `react-router-dom` are pinned to 7.18.2 and the audit reports 2 production findings (1 moderate, 1 high). `npm ci` reported 4 findings across all dependencies (1 moderate, 2 high, 1 critical).
+  - Docker was skipped after the required jobs failed.
+- Opened [Issue #35](https://github.com/Amir2051/mia-ai/issues/35) for the React Router dependency update and [Issue #36](https://github.com/Amir2051/mia-ai/issues/36) for the date-dependent analytics fixture.
+- Official GitHub advisories [GHSA-2rq8-3rm6-2w8f](https://github.com/advisories/GHSA-2rq8-3rm6-2w8f) and [GHSA-qhgm-jj2j-75wj](https://github.com/advisories/GHSA-qhgm-jj2j-75wj) list React Router 7 versions below 7.18.5 as affected and 7.18.5 as patched. CI's npm audit output suggests 7.18.7 for this exact dependency graph. No package or lockfile patch has been applied yet.
+- Created draft [PR #37](https://github.com/Amir2051/mia-ai/pull/37) to make the analytics fixture scope-correct and add a dynamic 61-day warning regression. CI #368 on its exact head reports backend **286 passed, 3 warnings**; frontend lint, 17 tests, and build passed but production npm audit still failed on Issue #35; Docker was skipped. PR #37 remains draft.
+- This handoff update is documentation-only. CI #367 is the verification result for the preceding December 2 handoff commit; the new follow-up commit must receive its own CI run.
