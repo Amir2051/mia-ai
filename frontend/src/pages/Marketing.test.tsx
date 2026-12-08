@@ -55,7 +55,6 @@ describe('Guided marketing campaign brief', () => {
         seo: { seo_title: 'Garden Kit', meta_description: 'A garden kit for home growing.', optimized_title: 'Garden Kit', optimized_description_html: '<p>Garden kit details.</p>' },
         marketing: { product_title: 'Garden Kit', facebook: { copy: 'Discover the Garden Kit.', cta: 'Learn More' }, instagram: { copy: 'A closer look at the Garden Kit.', cta: 'Learn More' } },
         creative: { image: null },
-        campaign_tracking: { campaign_id: 'mia-campaign-abc123', source: 'mia', medium: 'social', url: 'https://store.example/products/garden-kit?utm_source=mia&utm_medium=social&utm_campaign=mia-campaign-abc123' },
       },
     });
     renderPage();
@@ -70,7 +69,5 @@ describe('Guided marketing campaign brief', () => {
       product_id: 'gid://shopify/Product/123',
       brief: { objective: 'awareness', audience: 'New home gardeners', tone: 'educational' },
     }));
-    await screen.findByLabelText('Campaign tracking URL');
-    expect((screen.getByLabelText('Campaign tracking URL') as HTMLInputElement).value).toBe('https://store.example/products/garden-kit?utm_source=mia&utm_medium=social&utm_campaign=mia-campaign-abc123');
   });
 });

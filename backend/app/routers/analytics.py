@@ -1,13 +1,13 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.auth.dependencies import CurrentUser, get_optional_shop
 from app.models.database import get_db
-from app.models.schemas import CampaignAttribution, Shop
+from app.models.schemas import Shop
 from app.security.tokens import decrypt_token
 from app.services.analytics import compute_dashboard, compute_period_comparison, compute_recent_sales, compute_top_products, filter_orders_by_date, filter_orders_response
 from app.services.orders import OrderService
@@ -210,56 +210,6 @@ async def analytics(start: Optional[str] = Query(None), end: Optional[str] = Que
         product_revenue_note=PRODUCT_REVENUE_NOTE,
         period_comparison=compute_period_comparison(order_data) if not start and not end else None,
     )
-
-@router.get("/campaign-attribution")
-async def campaign_attribution(
-    start: Optional[str] = Query(None),
-    end: Optional[str] = Query(None),
-    current: Optional[CurrentUser] = Depends(get_optional_shop),
-    db=Depends(get_db),
-):
-    """Report Shopify orders carrying campaign UTMs; no customer/order PII is stored."""
-    if not current:
-        return {"connected": False, "rows": [], "attribution_basis": "shopify_order_utm"}
-    shop = await _current_shop_or_connected_error(current, db)
-    if not shop:
-        return {"connected": False, "rows": [], "attribution_basis": "shopify_order_utm"}
-    start_date = _date_bound(start).date() if start else None
-    end_date = _date_bound(end, end_of_day=True).date() if end else None
-    if start_date and end_date and start_date > end_date:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The start date must be on or before the end date.")
-    query = select(
-        CampaignAttribution.campaign,
-        CampaignAttribution.source,
-        CampaignAttribution.medium,
-        CampaignAttribution.currency,
-        func.sum(CampaignAttribution.attributed_orders).label("attributed_orders"),
-        func.sum(CampaignAttribution.attributed_order_value).label("attributed_order_value"),
-    ).where(CampaignAttribution.shop_id == shop.id)
-    if start_date:
-        query = query.where(CampaignAttribution.attribution_date >= start_date)
-    if end_date:
-        query = query.where(CampaignAttribution.attribution_date <= end_date)
-    query = query.group_by(
-        CampaignAttribution.campaign, CampaignAttribution.source,
-        CampaignAttribution.medium, CampaignAttribution.currency,
-    ).order_by(func.sum(CampaignAttribution.attributed_orders).desc())
-    result = await db.execute(query)
-    rows = [{
-        "campaign": row.campaign,
-        "source": row.source,
-        "medium": row.medium,
-        "currency": row.currency,
-        "attributed_orders": int(row.attributed_orders or 0),
-        "attributed_order_value": float(row.attributed_order_value or 0),
-    } for row in result]
-    return {
-        "connected": True,
-        "rows": rows,
-        "attribution_basis": "Shopify order landing/referring URL UTM parameters",
-        "limitations": "Counts the initial total_price on orders whose Shopify orders/create webhook included utm_campaign (or utm_id), utm_source and utm_medium. This is gross initial order value, not net sales after refunds or adjustments; it is not view-through attribution and does not prove causality. Collection starts only after this feature is deployed.",
-    }
-
 
 @router.get("/products", response_model=AnalyticsResponse)
 async def product_performance(current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):

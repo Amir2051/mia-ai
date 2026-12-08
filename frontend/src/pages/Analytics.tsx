@@ -44,7 +44,6 @@ type Summary = {
 
 type MarketingEvent = { id: number; action: string; created_at?: string | null; details?: Record<string, unknown> };
 type PublishingActionSummary = { id: number; status: string; action_type: string; created_at?: string | null };
-type CampaignAttributionRow = { campaign: string; source: string; medium: string; currency: string; attributed_orders: number; attributed_order_value: number };
 
 const RANGES = [
   { label: 'Last 7 days', value: '7' },
@@ -68,10 +67,6 @@ export default function Analytics() {
   const [data, setData] = useState<Summary | null>(null);
   const [marketingEvents, setMarketingEvents] = useState<MarketingEvent[]>([]);
   const [publishingActions, setPublishingActions] = useState<PublishingActionSummary[]>([]);
-  const [attributionRows, setAttributionRows] = useState<CampaignAttributionRow[]>([]);
-  const [attributionLimitations, setAttributionLimitations] = useState<string | null>(null);
-  const [attributionLoading, setAttributionLoading] = useState(true);
-  const [attributionError, setAttributionError] = useState<string | null>(null);
   const [workflowError, setWorkflowError] = useState<string | null>(null);
   const [workflowLoading, setWorkflowLoading] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -118,24 +113,10 @@ export default function Analytics() {
           const rows = queue.value.data?.actions;
           setPublishingActions(Array.isArray(rows) ? rows as PublishingActionSummary[] : []);
         } else failed = true;
-        setWorkflowError(failed ? 'Some marketing workflow records could not be loaded.' : null);
+        setWorkflowError(failed ? 'Some marketing workflow records could not be loaded. Sales analytics are shown separately.' : null);
       })
       .finally(() => setWorkflowLoading(false));
   }, [session.connected]);
-
-  useEffect(() => {
-    if (!session.connected) return;
-    setAttributionLoading(true);
-    setAttributionError(null);
-    api.get('/analytics/campaign-attribution', { params })
-      .then((response) => {
-        const rows = response.data?.rows;
-        setAttributionRows(Array.isArray(rows) ? rows as CampaignAttributionRow[] : []);
-        setAttributionLimitations(typeof response.data?.limitations === 'string' ? response.data.limitations : null);
-      })
-      .catch((err) => setAttributionError(errorMessage(err, 'Could not load campaign attribution')))
-      .finally(() => setAttributionLoading(false));
-  }, [session.connected, params]);
 
   if (session.loading) return <PageSkeleton title="Analytics" withAside />;
   if (!session.connected) return <NotConnected title="Analytics" error={session.error} />;
@@ -229,35 +210,6 @@ export default function Analytics() {
                 ))}
               </BlockStack>
             )}
-          </BlockStack>
-        </Card>
-
-        <Card>
-          <BlockStack gap="300">
-            <BlockStack gap="050">
-              <Text as="h2" variant="headingMd">Campaign-attributed Shopify orders</Text>
-              <Text as="p" variant="bodySm" tone="subdued">Orders recorded with campaign UTM tags in Shopify's order landing or referring URL.</Text>
-            </BlockStack>
-            {attributionError && <Banner tone="warning"><Text as="p">{attributionError}</Text></Banner>}
-            {attributionLoading ? (
-              <Text as="p" tone="subdued">Loading campaign attribution…</Text>
-            ) : attributionRows.length ? (
-              <BlockStack gap="200">
-                {attributionRows.map((row) => (
-                  <InlineStack key={`${row.campaign}-${row.source}-${row.medium}-${row.currency}`} align="space-between" blockAlign="center" gap="300">
-                    <BlockStack gap="050">
-                      <Text as="span" fontWeight="medium">{row.campaign}</Text>
-                      <Text as="span" variant="bodySm" tone="subdued">{row.source} / {row.medium} · {formatNumber(row.attributed_orders)} attributed orders</Text>
-                    </BlockStack>
-                    <Text as="span" numeric>{formatMoney(row.attributed_order_value, row.currency)}</Text>
-                  </InlineStack>
-                ))}
-              </BlockStack>
-            ) : (
-              <Text as="p" tone="subdued">No Shopify orders with campaign UTM tags have been recorded for this period yet.</Text>
-            )}
-            {attributionLimitations && <Text as="p" variant="bodySm" tone="subdued">{attributionLimitations}</Text>}
-            <Banner tone="info"><Text as="p">This is last-touch URL-tag evidence from Shopify order creation. Values are gross initial order totals, not net sales after refunds; this is not view-through attribution or proof of causality. Collection begins after this feature is deployed.</Text></Banner>
           </BlockStack>
         </Card>
 

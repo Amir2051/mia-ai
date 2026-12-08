@@ -32,7 +32,6 @@ import { useSession } from '../lib/session';
 
 type Product = { id: string; title: string; status?: string };
 type Current = { title?: string; seo_title?: string; seo_description?: string; handle?: string; tags?: string[] };
-type CampaignTracking = { campaign_id: string; source: string; medium: string; url: string };
 type Analysis = { seo_score?: number; issues?: string[]; recommendations?: string[] };
 type Busy = null | 'analyze' | 'seo' | 'marketing' | 'image' | 'campaign' | 'apply';
 type HistoryItem = {
@@ -60,7 +59,6 @@ export default function Marketing() {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [seo, setSeo] = useState<SeoResult | null>(null);
   const [marketing, setMarketing] = useState<MarketingResult | null>(null);
-  const [campaignTracking, setCampaignTracking] = useState<CampaignTracking | null>(null);
   const [image, setImage] = useState<string | null>(null);
   const [tab, setTab] = useState(0);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -105,7 +103,6 @@ export default function Marketing() {
     setAnalysis(null);
     setSeo(null);
     setMarketing(null);
-    setCampaignTracking(null);
     setImage(null);
     setCurrent(null);
   };
@@ -129,7 +126,6 @@ export default function Marketing() {
         const res = await api.post('/seo/marketing', { product_id: productId, brief: { objective, audience: audience.trim(), tone } });
         if (res.data?.audit_recorded === false) showToast('Campaign preview generated, but activity history could not be saved');
         setMarketing(res.data.result);
-        setCampaignTracking(res.data.campaign_tracking ?? null);
         setTab(1);
       } else if (kind === 'image') {
         const res = await api.post('/seo/creative', { product_id: productId });
@@ -142,9 +138,8 @@ export default function Marketing() {
         setCurrent(res.data.product);
         setSeo(res.data.seo);
         setMarketing(res.data.marketing);
-        setCampaignTracking(res.data.campaign_tracking ?? null);
         setImage(res.data.creative?.image || null);
-        setTab(1);
+        setTab(0);
       }
     } catch (err) {
       const labels = { analyze: 'SEO check', seo: 'SEO generation', marketing: 'Campaign generation', image: 'Image enhancement', campaign: 'Full campaign' };
@@ -152,16 +147,6 @@ export default function Marketing() {
     } finally {
       setBusy(null);
       await refreshHistory();
-    }
-  }
-
-  async function copyCampaignTracking() {
-    if (!campaignTracking?.url) return;
-    try {
-      await navigator.clipboard.writeText(campaignTracking.url);
-      showToast('Campaign tracking link copied');
-    } catch {
-      showToast('Could not copy the campaign link. Select and copy the URL manually.');
     }
   }
 
@@ -383,22 +368,6 @@ export default function Marketing() {
                               <Text as="h3" variant="headingSm">Creative preview</Text>
                               <img className="mia-thumb" src={image || marketing.enhanced_image_url || marketing.image_url || ''} alt={`Campaign creative for ${marketing.product_title || selected?.title || 'product'}`} />
                               <Text as="p" variant="bodySm" tone="subdued">Preview only. The original Shopify product image is not changed.</Text>
-                            </BlockStack>
-                          </Card>
-                        )}
-                        {campaignTracking && (
-                          <Card>
-                            <BlockStack gap="200">
-                              <InlineStack align="space-between" blockAlign="center" wrap>
-                                <Text as="h3" variant="headingSm">Track this campaign</Text>
-                                <Badge tone="success">UTM link ready</Badge>
-                              </InlineStack>
-                              <Text as="p" variant="bodySm" tone="subdued">Share this product link in the campaign. Shopify order webhooks can attribute orders that arrive with these campaign tags.</Text>
-                              <TextField label="Campaign tracking URL" value={campaignTracking.url} readOnly autoComplete="off" />
-                              <InlineStack gap="200" blockAlign="center">
-                                <Button variant="primary" onClick={() => void copyCampaignTracking()}>Copy tracking link</Button>
-                                <Text as="span" variant="bodySm" tone="subdued">ID: {campaignTracking.campaign_id}</Text>
-                              </InlineStack>
                             </BlockStack>
                           </Card>
                         )}

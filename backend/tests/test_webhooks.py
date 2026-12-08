@@ -164,7 +164,7 @@ def test_shop_redact_deletes_all_shop_owned_records(client):
     import asyncio
     from sqlalchemy import select
     from app.models.database import AsyncSessionLocal
-    from app.models.schemas import AppSetting, AuditLog, CampaignAttribution, ProductImport, Shop, ShopSession, SyncJob, WebhookEvent
+    from app.models.schemas import AppSetting, AuditLog, ProductImport, Shop, ShopSession, SyncJob, WebhookEvent
 
     async def seed():
         async with AsyncSessionLocal() as db:
@@ -186,7 +186,7 @@ def test_shop_redact_deletes_all_shop_owned_records(client):
     async def counts(shop_id):
         async with AsyncSessionLocal() as db:
             values = {}
-            for model in (Shop, ShopSession, ProductImport, SyncJob, AppSetting, WebhookEvent, AuditLog, CampaignAttribution):
+            for model in (Shop, ShopSession, ProductImport, SyncJob, AppSetting, WebhookEvent, AuditLog):
                 result = await db.execute(select(model).where(model.shop_id == shop_id) if model is not Shop else select(model).where(model.id == shop_id))
                 values[model.__name__] = len(result.scalars().all())
             return values
@@ -302,66 +302,3 @@ def test_customer_redact_removes_legacy_pii_records(client):
         for action, _, entity_id in audits
     )
     assert len(audits) == 2
-
-
-
-def test_orders_create_records_only_utm_campaign_aggregates_and_is_idempotent(client):
-    import asyncio
-    from sqlalchemy import select
-    from app.models.database import AsyncSessionLocal
-    from app.models.schemas import CampaignAttribution, Shop
-
-    domain = "campaign-attribution-webhook.myshopify.com"
-    async def seed():
-        async with AsyncSessionLocal() as db:
-            shop = Shop(shop_domain=domain, is_active=True)
-            db.add(shop)
-            await db.commit()
-            return shop.id
-
-    shop_id = asyncio.run(seed())
-    router_settings.shopify_api_secret = "test-secret"
-    tagged = {
-        "id": 1001,
-        "created_at": "2026-12-08T12:00:00Z",
-        "landing_site": "/products/garden-kit?utm_source=mia&utm_medium=social&utm_campaign=mia-campaign-123&utm_content=product-1",
-        "total_price": "42.50",
-        "currency": "USD",
-        "customer": {"id": 999, "email": "private@example.com"},
-    }
-    body = json.dumps(tagged).encode()
-    first = client.post("/api/webhooks", headers=_signed_headers("orders/create", domain, "order-event-1001", body), content=body)
-    assert first.status_code == 200, first.text
-    duplicate = client.post("/api/webhooks", headers=_signed_headers("orders/create", domain, "order-event-1001", body), content=body)
-    assert duplicate.status_code == 200 and duplicate.json().get("duplicate") is True
-
-    second_payload = {**tagged, "id": 1002, "total_price": "10.00", "customer": {"id": 998, "email": "another-private@example.com"}}
-    second_body = json.dumps(second_payload).encode()
-    second = client.post("/api/webhooks", headers=_signed_headers("orders/create", domain, "order-event-1002", second_body), content=second_body)
-    assert second.status_code == 200, second.text
-
-    untagged = {"id": 1003, "total_price": "99.00", "currency": "USD", "landing_site": "/products/garden-kit"}
-    untagged_body = json.dumps(untagged).encode()
-    response = client.post("/api/webhooks", headers=_signed_headers("orders/create", domain, "order-event-1003", untagged_body), content=untagged_body)
-    assert response.status_code == 200, response.text
-
-    async def read_rows():
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(select(CampaignAttribution).where(CampaignAttribution.shop_id == shop_id))
-            return result.scalars().all()
-    rows = asyncio.run(read_rows())
-    assert len(rows) == 1
-    assert rows[0].campaign == "mia-campaign-123"
-    assert rows[0].source == "mia"
-    assert rows[0].medium == "social"
-    assert rows[0].attributed_orders == 2
-    assert float(rows[0].attributed_order_value) == 52.5
-    assert "private@example.com" not in str(rows[0].__dict__)
-
-
-def test_campaign_utm_extraction_requires_campaign_source_and_medium():
-    from app.routers.webhooks import _campaign_utm_values
-    assert _campaign_utm_values({"landing_site": "/?utm_campaign=x&utm_source=mia"}) is None
-    assert _campaign_utm_values({"landing_site": "/?utm_campaign=x&utm_source=mia&utm_medium=social"}) == {
-        "campaign": "x", "source": "mia", "medium": "social",
-    }
