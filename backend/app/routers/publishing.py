@@ -1,4 +1,4 @@
-"""Approval-gated, idempotent publishing actions for Shopify and Meta."""
+"""Approval-gated, idempotent publishing actions for Shopify and social channels."""
 import hashlib
 import json
 import logging
@@ -24,7 +24,10 @@ from app.shopify.client import ShopifyAPIError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-ACTION_TYPES = {"shopify_product_channels", "meta_facebook", "meta_instagram"}
+ACTION_TYPES = {
+    "shopify_product_channels", "meta_facebook", "meta_instagram",
+    "social_tiktok", "social_pinterest", "social_youtube", "social_linkedin",
+}
 TERMINAL_STATUSES = {"published", "failed", "needs_review"}
 
 
@@ -68,16 +71,78 @@ def _safe_payload(action_type: str, raw: dict[str, Any]) -> dict[str, Any]:
                 raise HTTPException(422, "link must be a valid HTTP(S) URL without embedded credentials")
             payload["link"] = link
         return payload
-    image_url = raw.get("image_url")
-    caption = raw.get("caption", "")
-    if not isinstance(image_url, str) or len(image_url) > 2048:
-        raise HTTPException(422, "image_url must be a valid public HTTPS image URL")
-    parsed = urlparse(image_url)
-    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
-        raise HTTPException(422, "Instagram images must use a public HTTPS image URL")
-    if not isinstance(caption, str) or len(caption) > 2200:
-        raise HTTPException(422, "Instagram captions must be 2,200 characters or fewer")
-    return {"account_id": account_id, "image_url": image_url, "caption": caption}
+    if action_type == "meta_instagram":
+        image_url = raw.get("image_url")
+        caption = raw.get("caption", "")
+        if not isinstance(image_url, str) or len(image_url) > 2048:
+            raise HTTPException(422, "image_url must be a valid public HTTPS image URL")
+        parsed = urlparse(image_url)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+            raise HTTPException(422, "Instagram images must use a public HTTPS image URL")
+        if not isinstance(caption, str) or len(caption) > 2200:
+            raise HTTPException(422, "Instagram captions must be 2,200 characters or fewer")
+        return {"account_id": account_id, "image_url": image_url, "caption": caption}
+
+    def https_url(field: str, label: str) -> str:
+        value = raw.get(field)
+        if not isinstance(value, str) or len(value) > 2048:
+            raise HTTPException(422, f"{label} must be a public HTTPS URL")
+        parsed = urlparse(value)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+            raise HTTPException(422, f"{label} must be a public HTTPS URL without embedded credentials")
+        return value.strip()
+
+    if action_type == "social_tiktok":
+        media_url = https_url("media_url", "TikTok media URL")
+        caption = raw.get("caption", "")
+        media_type = raw.get("media_type", "video")
+        privacy = raw.get("privacy_level", "SELF_ONLY")
+        if not isinstance(caption, str) or len(caption) > 4000:
+            raise HTTPException(422, "TikTok captions must be 4,000 characters or fewer")
+        if not isinstance(media_type, str) or media_type not in {"video", "photo"}:
+            raise HTTPException(422, "TikTok media_type must be video or photo")
+        if not isinstance(privacy, str) or privacy not in {"SELF_ONLY", "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR"}:
+            raise HTTPException(422, "TikTok privacy_level is invalid")
+        return {"account_id": account_id, "media_url": media_url, "caption": caption, "media_type": media_type, "privacy_level": privacy}
+
+    if action_type == "social_pinterest":
+        board_id = raw.get("board_id")
+        title = raw.get("title", "")
+        description = raw.get("description", "")
+        link = raw.get("link")
+        if not isinstance(board_id, str) or not board_id.strip() or len(board_id) > 128:
+            raise HTTPException(422, "Pinterest board_id is required")
+        if not isinstance(title, str) or len(title) > 100 or not isinstance(description, str) or len(description) > 800:
+            raise HTTPException(422, "Pinterest title or description exceeds its supported length")
+        payload = {"account_id": account_id, "board_id": board_id.strip(), "image_url": https_url("image_url", "Pinterest image URL"), "title": title, "description": description, "link": None}
+        if link is not None:
+            if not isinstance(link, str) or len(link) > 2048:
+                raise HTTPException(422, "Pinterest link must be a valid HTTP(S) URL")
+            parsed = urlparse(link)
+            if parsed.scheme not in {"https", "http"} or not parsed.netloc or parsed.username or parsed.password:
+                raise HTTPException(422, "Pinterest link must be a valid HTTP(S) URL without embedded credentials")
+            payload["link"] = link
+        return payload
+
+    if action_type == "social_youtube":
+        title = raw.get("title")
+        description = raw.get("description", "")
+        privacy = raw.get("privacy_status", "private")
+        if not isinstance(title, str) or not title.strip() or len(title) > 100:
+            raise HTTPException(422, "YouTube title must contain 1 to 100 characters")
+        if not isinstance(description, str) or len(description) > 5000:
+            raise HTTPException(422, "YouTube description must be 5,000 characters or fewer")
+        if not isinstance(privacy, str) or privacy not in {"private", "unlisted", "public"}:
+            raise HTTPException(422, "YouTube privacy_status is invalid")
+        return {"account_id": account_id, "video_url": https_url("video_url", "YouTube video URL"), "title": title.strip(), "description": description, "privacy_status": privacy}
+
+    if action_type == "social_linkedin":
+        content = raw.get("text")
+        if not isinstance(content, str) or not content.strip() or len(content) > 3000:
+            raise HTTPException(422, "LinkedIn post must contain 1 to 3,000 characters")
+        return {"account_id": account_id, "text": content.strip()}
+
+    raise HTTPException(422, "Unsupported publishing action")
 
 
 async def _current_shop(current: CurrentUser | None, db):
@@ -109,7 +174,7 @@ def _serialize(job: PublishingAction) -> dict[str, Any]:
 
 
 class CreatePublishingRequest(BaseModel):
-    action_type: Literal["shopify_product_channels", "meta_facebook", "meta_instagram"]
+    action_type: Literal["shopify_product_channels", "meta_facebook", "meta_instagram", "social_tiktok", "social_pinterest", "social_youtube", "social_linkedin"]
     idempotency_key: str = Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     payload: dict[str, Any]
 
@@ -129,17 +194,22 @@ async def create_publishing_request(
 ):
     shop = await _current_shop(current, db)
     payload = _safe_payload(body.action_type, body.payload)
-    if body.action_type.startswith("meta_"):
+    if body.action_type.startswith("meta_") or body.action_type.startswith("social_"):
         from app.routers.social import _account_match
-        result = await db.execute(select(SocialAccount).where(
+        provider = "meta" if body.action_type.startswith("meta_") else body.action_type.removeprefix("social_")
+        query = select(SocialAccount).where(
             _account_match(payload["account_id"]),
             SocialAccount.shop_id == shop.id,
-            SocialAccount.provider == "meta",
-            SocialAccount.account_type == "facebook_page",
+            SocialAccount.provider == provider,
             SocialAccount.is_active.is_(True),
-        ))
+        )
+        if provider == "meta":
+            query = query.where(SocialAccount.account_type == "facebook_page")
+        else:
+            query = query.where(SocialAccount.account_type == provider)
+        result = await db.execute(query)
         if result.scalar_one_or_none() is None:
-            raise HTTPException(404, "Active Meta Page not found for this shop")
+            raise HTTPException(404, f"Active {provider} account not found for this shop")
     payload_json = _canonical(payload)
     request_hash = hashlib.sha256((body.action_type + "\n" + payload_json).encode()).hexdigest()
     existing = await db.execute(select(PublishingAction).where(
@@ -245,7 +315,34 @@ async def _perform_action(job: PublishingAction, shop: Shop, current: CurrentUse
             raise ShopifyAPIError("Shopify rejected the publication change", status_code=400, response={"userErrors": data["userErrors"]})
         return {"provider": "shopify", "operation": operation, "product_id": payload["product_id"], "publication_count": len(payload["publication_ids"])}
 
-    from app.routers.social import _get_meta_account, _external_result_id
+    from app.routers.social import _external_result_id
+    from app.routers import social
+    if job.action_type == "social_tiktok":
+        response = await social._publish_tiktok_approved(social.TikTokPublishRequest(**payload), current, db)
+        external_id = response.get("publish_id")
+        if not external_id:
+            raise TimeoutError("TikTok accepted the request without confirming a publish ID")
+        return {"provider": "tiktok", "external_id": str(external_id), "provider_status": response.get("status", "processing")}
+    if job.action_type == "social_pinterest":
+        response = await social._publish_pinterest_approved(social.PinterestPublishRequest(**payload), current, db)
+        external_id = _external_result_id(response.get("result"))
+        if not external_id:
+            raise TimeoutError("Pinterest response did not confirm a Pin ID")
+        return {"provider": "pinterest", "external_id": external_id}
+    if job.action_type == "social_youtube":
+        response = await social._publish_youtube_approved(social.YouTubePublishRequest(**payload), current, db)
+        external_id = _external_result_id(response.get("result"))
+        if not external_id:
+            raise TimeoutError("YouTube response did not confirm a video ID")
+        return {"provider": "youtube", "external_id": external_id, "provider_status": response.get("status", "uploaded")}
+    if job.action_type == "social_linkedin":
+        response = await social._publish_linkedin_approved(social.LinkedInPublishRequest(**payload), current, db)
+        external_id = _external_result_id(response.get("result"))
+        if not external_id:
+            raise TimeoutError("LinkedIn response did not confirm a post ID")
+        return {"provider": "linkedin", "external_id": external_id}
+
+    from app.routers.social import _get_meta_account
     account, token = await _get_meta_account(payload["account_id"], current, db, "facebook_page")
     metadata = json.loads(account.metadata_json or "{}")
     caps = page_capabilities(metadata)
@@ -342,12 +439,13 @@ async def execute_publishing_request(
             action="publishing.needs_review", entity_type="publishing_action", entity_id=str(job.id),
             details={"action_type": job.action_type, "status": job.status})
         raise HTTPException(502, job.error) from exc
-    job.status = "published"
+    job.status = "provider_processing" if safe_result.get("provider_status") == "processing" else "published"
     job.result_json = _canonical(safe_result)
     job.error = None
     job.executed_at = _now()
     await db.commit()
     await record_audit_event(db, shop_id=shop_id, shop_domain=shop_domain,
-        action="publishing.published", entity_type="publishing_action", entity_id=str(job.id),
+        action="publishing.provider_processing" if job.status == "provider_processing" else "publishing.published",
+        entity_type="publishing_action", entity_id=str(job.id),
         details={"action_type": job.action_type, "status": job.status, **safe_result})
     return {"action": _serialize(job)}

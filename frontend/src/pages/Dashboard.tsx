@@ -139,6 +139,7 @@ export default function Dashboard() {
   const comparison = summary?.period_comparison;
   const pendingApprovals = publishingActions.filter((action) => action.status === 'pending_approval').length;
   const approvedToPublish = publishingActions.filter((action) => action.status === 'approved').length;
+  const processingAtProvider = publishingActions.filter((action) => action.status === 'provider_processing').length;
   const needsReview = publishingActions.filter((action) => action.status === 'needs_review').length;
   const insights: Insight[] = [];
   const netSalesChange = comparison?.change_percent.net_sales;
@@ -288,7 +289,7 @@ export default function Dashboard() {
             {publishingError ? (
               <Banner tone="warning" title="Publishing queue unavailable"><Text as="p">{publishingError}</Text></Banner>
             ) : (
-              <InlineGrid columns={{ xs: 1, md: 3 }} gap="300">
+              <InlineGrid columns={{ xs: 2, md: 4 }} gap="300">
                 <Box borderColor="border" borderWidth="025" borderRadius="200" padding="300">
                   <BlockStack gap="100">
                     <Text as="span" variant="bodySm" tone="subdued">Awaiting approval</Text>
@@ -303,6 +304,12 @@ export default function Dashboard() {
                 </Box>
                 <Box borderColor="border" borderWidth="025" borderRadius="200" padding="300">
                   <BlockStack gap="100">
+                    <Text as="span" variant="bodySm" tone="subdued">Processing at provider</Text>
+                    <Text as="p" variant="heading2xl">{processingAtProvider}</Text>
+                  </BlockStack>
+                </Box>
+                <Box borderColor="border" borderWidth="025" borderRadius="200" padding="300">
+                  <BlockStack gap="100">
                     <Text as="span" variant="bodySm" tone="subdued">Needs manual review</Text>
                     <Text as="p" variant="heading2xl">{needsReview}</Text>
                   </BlockStack>
@@ -310,7 +317,7 @@ export default function Dashboard() {
               </InlineGrid>
             )}
             {loading && !publishingError && <Text as="p" variant="bodySm" tone="subdued">Loading publishing queue…</Text>}
-            {!loading && !publishingError && pendingApprovals + approvedToPublish + needsReview === 0 && (
+            {!loading && !publishingError && pendingApprovals + approvedToPublish + processingAtProvider + needsReview === 0 && (
               <Text as="p" variant="bodySm" tone="subdued">No publishing actions need attention. New campaign submissions will appear here.</Text>
             )}
           </BlockStack>

@@ -694,8 +694,7 @@ async def get_pinterest_boards(account_id: int, current: Optional[CurrentUser] =
     return {"boards": await social_oauth.pinterest_boards(token)}
 
 
-@router.post("/tiktok/publish")
-async def publish_tiktok(payload: TikTokPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+async def _publish_tiktok_approved(payload: TikTokPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
     account, token = await _get_provider_account(payload.account_id, "tiktok", current, db)
     shop_id, account_name = account.shop_id, account.account_name
     await db.commit()
@@ -748,8 +747,7 @@ async def publish_tiktok(payload: TikTokPublishRequest, current: Optional[Curren
     return {"status": "processing", "publish_id": publish_id, "result": result, "audit_recorded": audit_recorded}
 
 
-@router.post("/pinterest/publish")
-async def publish_pinterest(payload: PinterestPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+async def _publish_pinterest_approved(payload: PinterestPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
     account, token = await _get_provider_account(payload.account_id, "pinterest", current, db)
     shop_id, account_name = account.shop_id, account.account_name
     await db.commit()
@@ -777,8 +775,7 @@ async def publish_pinterest(payload: PinterestPublishRequest, current: Optional[
     return {"status": "published", "result": result, "audit_recorded": audit_recorded}
 
 
-@router.post("/youtube/publish")
-async def publish_youtube(payload: YouTubePublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+async def _publish_youtube_approved(payload: YouTubePublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
     account, token = await _get_provider_account(payload.account_id, "youtube", current, db)
     shop_id, account_name = account.shop_id, account.account_name
     await db.commit()
@@ -806,8 +803,7 @@ async def publish_youtube(payload: YouTubePublishRequest, current: Optional[Curr
     return {"status": "uploaded", "result": result, "audit_recorded": audit_recorded}
 
 
-@router.post("/linkedin/publish")
-async def publish_linkedin(payload: LinkedInPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+async def _publish_linkedin_approved(payload: LinkedInPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
     account, token = await _get_provider_account(payload.account_id, "linkedin", current, db)
     shop_id, account_name, person_id = account.shop_id, account.account_name, account.external_account_id
     await db.commit()
@@ -833,3 +829,37 @@ async def publish_linkedin(payload: LinkedInPublishRequest, current: Optional[Cu
         {"content_length": len(payload.text)},
     )
     return {"status": "published", "result": result, "audit_recorded": audit_recorded}
+
+
+# Direct provider publishing is disabled. The only path to provider mutation is
+# the merchant-scoped approval queue in /api/publishing/requests.
+def _approval_required():
+    raise HTTPException(status_code=409, detail="Direct publishing is disabled. Create a publishing request, approve it, then execute it via /api/publishing/requests.")
+
+
+@router.post("/tiktok/publish")
+async def publish_tiktok(payload: TikTokPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+    if not current:
+        raise HTTPException(status_code=401, detail="Missing Shopify session")
+    _approval_required()
+
+
+@router.post("/pinterest/publish")
+async def publish_pinterest(payload: PinterestPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+    if not current:
+        raise HTTPException(status_code=401, detail="Missing Shopify session")
+    _approval_required()
+
+
+@router.post("/youtube/publish")
+async def publish_youtube(payload: YouTubePublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+    if not current:
+        raise HTTPException(status_code=401, detail="Missing Shopify session")
+    _approval_required()
+
+
+@router.post("/linkedin/publish")
+async def publish_linkedin(payload: LinkedInPublishRequest, current: Optional[CurrentUser] = Depends(get_optional_shop), db=Depends(get_db)):
+    if not current:
+        raise HTTPException(status_code=401, detail="Missing Shopify session")
+    _approval_required()

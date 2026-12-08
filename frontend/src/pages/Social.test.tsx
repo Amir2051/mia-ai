@@ -69,3 +69,31 @@ describe('Social publishing handoff', () => {
     expect(mockedApi.post.mock.calls[0][0]).not.toContain('/social/meta/facebook/publish');
   });
 });
+
+
+describe('Unified social approval queue', () => {
+  it('submits TikTok media as a pending approval request rather than publishing directly', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/social/accounts') return Promise.resolve({ data: { connected: true, accounts: [
+        { id: 7, provider: 'meta', account_type: 'facebook_page', account_name: 'Demo Page', metadata: {} },
+        { id: 19, provider: 'tiktok', account_type: 'tiktok', account_name: 'Demo TikTok', metadata: {} },
+      ] } });
+      if (url === '/social/configuration') return Promise.resolve({ data: { platforms: [] } });
+      return Promise.resolve({ data: {} });
+    });
+    mockedApi.post.mockResolvedValueOnce({ data: { created: true, action: { id: 55, status: 'pending_approval' } } });
+    renderPage();
+
+    await screen.findByText('Publish to TikTok');
+    fireEvent.change(screen.getByLabelText('Public HTTPS media URL'), { target: { value: 'https://cdn.example.test/clip.mp4' } });
+    fireEvent.change(screen.getByLabelText('Caption'), { target: { value: 'Review this clip' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /add to approval queue/i })[0]);
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledTimes(1));
+    expect(mockedApi.post).toHaveBeenCalledWith('/publishing/requests', expect.objectContaining({
+      action_type: 'social_tiktok',
+      payload: expect.objectContaining({ account_id: 19, media_url: 'https://cdn.example.test/clip.mp4', caption: 'Review this clip' }),
+    }));
+    expect(mockedApi.post.mock.calls[0][0]).not.toContain('/social/tiktok/publish');
+  });
+});

@@ -269,3 +269,127 @@ def test_known_meta_rejection_is_failed_and_not_retryable(client, monkeypatch):
         assert client.post(f"/api/publishing/requests/{action_id}/execute").status_code == 409
     finally:
         client.app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("action_type,payload", [
+    ("social_tiktok", {"account_id": 1, "media_url": "http://example.test/video.mp4", "caption": "hello"}),
+    ("social_pinterest", {"account_id": 1, "image_url": "https://example.test/pin.jpg", "title": "Pin", "description": "desc"}),
+    ("social_youtube", {"account_id": 1, "video_url": "https://example.test/video.mp4", "title": "Video", "privacy_status": "everyone"}),
+    ("social_linkedin", {"account_id": 1, "text": "   "}),
+])
+def test_extra_provider_payloads_are_validated_before_queueing(action_type, payload):
+    from app.routers.publishing import _safe_payload
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as error:
+        _safe_payload(action_type, payload)
+    assert error.value.status_code == 422
+
+
+def test_extra_social_provider_requests_enter_approval_queue(client):
+    from app.models.database import AsyncSessionLocal
+    from app.models.schemas import SocialAccount, Shop
+    domain = "publishing-extra-providers.myshopify.com"
+    shop_id = _seed_shop(domain)
+    _auth(client, domain)
+    providers = ("tiktok", "pinterest", "youtube", "linkedin")
+    async def seed_accounts():
+        async with AsyncSessionLocal() as db:
+            ids = {}
+            for provider in providers:
+                account = SocialAccount(
+                    shop_id=shop_id, provider=provider, account_type=provider,
+                    external_account_id=f"test-{provider}", account_name=f"Test {provider.title()}",
+                    access_token_encrypted="encrypted-test-token", metadata_json="{}", is_active=True,
+                )
+                db.add(account)
+                await db.flush()
+                ids[provider] = account.id
+            await db.commit()
+            return ids
+    ids = asyncio.run(seed_accounts())
+    requests = {
+        "tiktok": {"media_url": "https://cdn.example.test/video.mp4", "caption": "Caption", "media_type": "video", "privacy_level": "SELF_ONLY"},
+        "pinterest": {"board_id": "board-1", "image_url": "https://cdn.example.test/pin.jpg", "title": "Pin", "description": "Description", "link": "https://example.test/item"},
+        "youtube": {"video_url": "https://cdn.example.test/video.mp4", "title": "Video", "description": "Description", "privacy_status": "private"},
+        "linkedin": {"text": "A reviewed LinkedIn post"},
+    }
+    try:
+        for provider, fields in requests.items():
+            response = client.post("/api/publishing/requests", json={
+                "action_type": f"social_{provider}",
+                "idempotency_key": f"queue-{provider}-0001",
+                "payload": {"account_id": ids[provider], **fields},
+            })
+            assert response.status_code == 201, response.text
+            action = response.json()["action"]
+            assert action["status"] == "pending_approval"
+            assert action["action_type"] == f"social_{provider}"
+    finally:
+        client.app.dependency_overrides.clear()
+
+
+def test_extra_provider_direct_publish_routes_require_approval(client):
+    domain = "publishing-extra-direct-block.myshopify.com"
+    _seed_shop(domain)
+    _auth(client, domain)
+    requests = [
+        ("/api/social/tiktok/publish", {"account_id": 1, "media_url": "https://example.test/video.mp4", "caption": "caption"}),
+        ("/api/social/pinterest/publish", {"account_id": 1, "board_id": "board-1", "image_url": "https://example.test/pin.jpg"}),
+        ("/api/social/youtube/publish", {"account_id": 1, "video_url": "https://example.test/video.mp4", "title": "video"}),
+        ("/api/social/linkedin/publish", {"account_id": 1, "text": "post"}),
+    ]
+    try:
+        for path, payload in requests:
+            response = client.post(path, json=payload)
+            assert response.status_code == 409, response.text
+            assert "create a publishing request" in response.json()["detail"].lower()
+    finally:
+        client.app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("provider,expected_id", [
+    ("tiktok", "publish-123"),
+    ("pinterest", "pin-123"),
+    ("youtube", "video-123"),
+    ("linkedin", "urn:li:share:123"),
+])
+def test_approved_executor_dispatches_extra_provider_once(provider, expected_id, monkeypatch):
+    from types import SimpleNamespace
+    from app.routers import publishing, social
+    async def approved_publish(payload, current, db):
+        if provider == "tiktok":
+            return {"publish_id": expected_id, "status": "processing"}
+        return {"result": {"id": expected_id}, "status": "published"}
+    monkeypatch.setattr(social, f"_publish_{provider}_approved", approved_publish)
+    payloads = {
+        "tiktok": {"account_id": 1, "media_url": "https://cdn.example.test/video.mp4", "caption": "caption", "media_type": "video", "privacy_level": "SELF_ONLY"},
+        "pinterest": {"account_id": 1, "board_id": "board-1", "image_url": "https://cdn.example.test/pin.jpg", "title": "Pin", "description": "Description", "link": None},
+        "youtube": {"account_id": 1, "video_url": "https://cdn.example.test/video.mp4", "title": "Video", "description": "Description", "privacy_status": "private"},
+        "linkedin": {"account_id": 1, "text": "Approved post"},
+    }
+    job = SimpleNamespace(action_type=f"social_{provider}", payload_json=json.dumps(payloads[provider]))
+    result = asyncio.run(publishing._perform_action(job, None, object(), None))
+    assert result["provider"] == provider
+    assert result["external_id"] == expected_id
+
+
+
+def test_provider_processing_status_is_not_misreported_as_published(client, monkeypatch):
+    from app.routers import publishing
+    domain = "publishing-provider-processing.myshopify.com"
+    _seed_shop(domain)
+    _auth(client, domain)
+    async def processing(job, shop, current, db):
+        return {"provider": "tiktok", "external_id": "publish-123", "provider_status": "processing"}
+    monkeypatch.setattr(publishing, "_perform_action", processing)
+    try:
+        created = client.post("/api/publishing/requests", json=_payload())
+        action_id = created.json()["action"]["id"]
+        assert client.post(f"/api/publishing/requests/{action_id}/approve").status_code == 200
+        response = client.post(f"/api/publishing/requests/{action_id}/execute")
+        assert response.status_code == 200, response.text
+        assert response.json()["action"]["status"] == "provider_processing"
+        assert response.json()["action"]["result"]["external_id"] == "publish-123"
+        assert client.post(f"/api/publishing/requests/{action_id}/execute").status_code == 409
+    finally:
+        client.app.dependency_overrides.clear()

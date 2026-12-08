@@ -25,7 +25,7 @@ import { errorMessage, formatDateTime } from '../lib/format';
 import { showToast } from '../lib/toast';
 import { useSession } from '../lib/session';
 
-type ActionType = 'shopify_product_channels' | 'meta_facebook' | 'meta_instagram';
+type ActionType = 'shopify_product_channels' | 'meta_facebook' | 'meta_instagram' | 'social_tiktok' | 'social_pinterest' | 'social_youtube' | 'social_linkedin';
 
 type PublishingAction = {
   id: number;
@@ -45,18 +45,24 @@ const ACTION_LABELS: Record<ActionType, string> = {
   shopify_product_channels: 'Shopify sales channels',
   meta_facebook: 'Facebook Page',
   meta_instagram: 'Instagram',
+  social_tiktok: 'TikTok',
+  social_pinterest: 'Pinterest',
+  social_youtube: 'YouTube',
+  social_linkedin: 'LinkedIn',
 };
 
 const STATUS_TONES: Record<string, BadgeProps['tone']> = {
   pending_approval: 'attention',
   approved: 'info',
   publishing: 'info',
+  provider_processing: 'info',
   published: 'success',
   failed: 'critical',
   needs_review: 'warning',
 };
 
 function statusLabel(status: string): string {
+  if (status === 'provider_processing') return 'Processing at provider';
   return status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
@@ -80,15 +86,16 @@ function newKey(): string {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function destinationSummary(a: PublishingAction, pages: Array<{ value: string; label: string }> = []): string {
+function destinationSummary(a: PublishingAction, pages: Array<{ value: string; label: string; provider?: string }> = []): string {
   if (a.action_type === 'shopify_product_channels') {
     const count = asArray(a.payload.publication_ids).length;
     const verb = a.payload.publish === false ? 'Unpublish from' : 'Publish to';
     return `${verb} ${count} sales channel${count === 1 ? '' : 's'}`;
   }
   const page = pages.find((item) => item.value === String(a.payload.account_id));
-  const account = page?.label.replace(/ \(#\d+\)$/, '') || 'connected Page';
-  return `${a.action_type === 'meta_facebook' ? 'Facebook' : 'Instagram'} · ${account}`;
+  const account = page?.label.replace(/ \(#\d+\)$/, '') || 'connected account';
+  const channel = a.action_type === 'meta_facebook' ? 'Facebook' : a.action_type === 'meta_instagram' ? 'Instagram' : ACTION_LABELS[a.action_type];
+  return `${channel} · ${account}`;
 }
 
 export default function Publishing() {
@@ -112,7 +119,7 @@ export default function Publishing() {
   const [imageUrl, setImageUrl] = useState('');
   const [caption, setCaption] = useState('');
   const [formError, setFormError] = useState('');
-  const [pages, setPages] = useState<Array<{ value: string; label: string }>>([]);
+  const [pages, setPages] = useState<Array<{ value: string; label: string; provider?: string; account_type?: string }>>([]);
   const [productOptions, setProductOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [publicationOptions, setPublicationOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [selectedPublicationIds, setSelectedPublicationIds] = useState<string[]>([]);
@@ -129,7 +136,7 @@ export default function Publishing() {
       ]);
       if (accountsResult.status === 'fulfilled') {
         const accs = Array.isArray(accountsResult.value.data?.accounts) ? accountsResult.value.data.accounts : [];
-        setPages(accs.filter((a: any) => a.account_type === 'facebook_page').map((a: any) => ({ value: String(a.id), label: `${a.account_name ?? 'Facebook Page'} (#${a.id})` })));
+        setPages(accs.map((a: any) => ({ value: String(a.id), label: `${a.account_name ?? a.provider ?? 'Social account'} (#${a.id})`, provider: a.provider ?? (a.account_type === 'facebook_page' ? 'meta' : a.account_type), account_type: a.account_type })));
       } else setPages([]);
       if (productsResult.status === 'fulfilled') {
         const edges = productsResult.value.data?.data?.products?.edges ?? [];
@@ -167,6 +174,7 @@ export default function Publishing() {
   const queueCounts = useMemo(() => ({
     pending: actions.filter((action) => action.status === 'pending_approval').length,
     approved: actions.filter((action) => action.status === 'approved').length,
+    processing: actions.filter((action) => action.status === 'provider_processing').length,
     published: actions.filter((action) => action.status === 'published').length,
     attention: actions.filter((action) => ['needs_review', 'failed'].includes(action.status)).length,
   }), [actions]);
@@ -198,7 +206,7 @@ export default function Publishing() {
     }
     const acct = Number(accountId);
     if (!Number.isInteger(acct) || acct < 1) {
-      setFormError('Select a connected Facebook Page.');
+      setFormError('Select a connected social account.');
       return null;
     }
     if (actionType === 'meta_facebook') {
@@ -369,14 +377,14 @@ export default function Publishing() {
                 )}
                 {actionType === 'meta_facebook' && (
                   <>
-                    <Select label="Facebook Page" options={pages.length ? [{ label: 'Select a connected Page…', value: '' }, ...pages] : [{ label: 'No Pages connected — connect one in the Social tab', value: '' }]} value={accountId} onChange={setAccountId} disabled={pages.length === 0} helpText={pages.length ? 'Choose one of your connected Facebook Pages.' : 'Connect a Facebook Page in the Social tab first.'} />
+                    <Select label="Facebook Page" options={pages.filter((p) => p.provider === 'meta' && p.account_type === 'facebook_page').length ? [{ label: 'Select a connected Page…', value: '' }, ...pages.filter((p) => p.provider === 'meta' && p.account_type === 'facebook_page')] : [{ label: 'No Pages connected — connect one in the Social tab', value: '' }]} value={accountId} onChange={setAccountId} disabled={pages.length === 0} helpText={pages.length ? 'Choose one of your connected Facebook Pages.' : 'Connect a Facebook Page in the Social tab first.'} />
                     <TextField label="Message" value={message} onChange={setMessage} autoComplete="off" multiline={4} maxLength={63206} showCharacterCount />
                     <TextField label="Link (optional)" value={link} onChange={setLink} autoComplete="off" placeholder="https://your-store.example/product" />
                   </>
                 )}
                 {actionType === 'meta_instagram' && (
                   <>
-                    <Select label="Facebook Page" options={pages.length ? [{ label: 'Select a connected Page…', value: '' }, ...pages] : [{ label: 'No Pages connected — connect one in the Social tab', value: '' }]} value={accountId} onChange={setAccountId} disabled={pages.length === 0} helpText={pages.length ? 'Instagram publishes through its linked Facebook Page.' : 'Connect a Facebook Page in the Social tab first.'} />
+                    <Select label="Facebook Page" options={pages.filter((p) => p.provider === 'meta' && p.account_type === 'facebook_page').length ? [{ label: 'Select a connected Page…', value: '' }, ...pages.filter((p) => p.provider === 'meta' && p.account_type === 'facebook_page')] : [{ label: 'No Pages connected — connect one in the Social tab', value: '' }]} value={accountId} onChange={setAccountId} disabled={pages.length === 0} helpText={pages.length ? 'Instagram publishes through its linked Facebook Page.' : 'Connect a Facebook Page in the Social tab first.'} />
                     <TextField label="Image URL" value={imageUrl} onChange={setImageUrl} autoComplete="off" placeholder="https://…/image.jpg" />
                     <TextField label="Caption (optional)" value={caption} onChange={setCaption} autoComplete="off" multiline={3} maxLength={2200} showCharacterCount />
                   </>
@@ -397,10 +405,11 @@ export default function Publishing() {
                 <Text as="h2" variant="headingMd">Approval queue</Text>
                 <Button onClick={() => { setLoading(true); void load(); }} disabled={loading} accessibilityLabel="Refresh requests">Refresh</Button>
               </InlineStack>
-              <InlineGrid columns={{ xs: 2, md: 4 }} gap="300">
+              <InlineGrid columns={{ xs: 2, md: 5 }} gap="300">
                 {([
                   { label: 'Awaiting approval', value: queueCounts.pending },
                   { label: 'Ready to execute', value: queueCounts.approved },
+                  { label: 'Processing at provider', value: queueCounts.processing },
                   { label: 'Published', value: queueCounts.published },
                   { label: 'Needs attention', value: queueCounts.attention },
                 ]).map((item) => (
@@ -418,6 +427,7 @@ export default function Publishing() {
                   { label: `All requests (${actions.length})`, value: 'all' },
                   { label: 'Awaiting approval', value: 'pending_approval' },
                   { label: 'Ready to execute', value: 'approved' },
+                  { label: 'Processing at provider', value: 'provider_processing' },
                   { label: 'Published', value: 'published' },
                   { label: 'Needs review', value: 'needs_review' },
                   { label: 'Failed', value: 'failed' },
@@ -469,6 +479,11 @@ export default function Publishing() {
                     <p>Mia could not confirm whether this was published. Check the channel directly before any further attempt. Mia will not retry automatically; if it did publish, creating a new request would post it again.</p>
                   </Banner>
                 )}
+                {selected.status === 'provider_processing' && (
+                  <Banner tone="info" title="Provider is still processing this post">
+                    <p>The provider accepted the request and returned a processing reference. This is not yet confirmed as fully published. Check the connected TikTok account for final status; Mia will not submit it again automatically.</p>
+                  </Banner>
+                )}
 
                 <BlockStack gap="200">
                   <Text as="span" variant="headingSm">Destination</Text>
@@ -477,8 +492,8 @@ export default function Publishing() {
 
                 <BlockStack gap="200">
                   <Text as="span" variant="headingSm">Content preview</Text>
-                  {selected.action_type === 'meta_instagram' && /^https:\/\//i.test(str(selected.payload.image_url)) && (
-                    <img className="mia-thumb" src={str(selected.payload.image_url)} alt="Instagram post preview" />
+                  {(selected.action_type === 'meta_instagram' || selected.action_type === 'social_pinterest') && /^https:\/\//i.test(str(selected.payload.image_url)) && (
+                    <img className="mia-thumb" src={str(selected.payload.image_url)} alt={selected.action_type === 'social_pinterest' ? 'Pinterest Pin preview' : 'Instagram post preview'} />
                   )}
                   {selected.action_type === 'shopify_product_channels' ? (
                     <BlockStack gap="100">
@@ -491,11 +506,31 @@ export default function Publishing() {
                       <Text as="p" breakWord>{str(selected.payload.message)}</Text>
                       {selected.payload.link ? <Text as="p" tone="subdued" breakWord>{str(selected.payload.link)}</Text> : null}
                     </BlockStack>
-                  ) : (
+                  ) : selected.action_type === 'meta_instagram' ? (
                     <BlockStack gap="100">
                       <Text as="p" tone="subdued" breakWord>{str(selected.payload.image_url)}</Text>
                       {selected.payload.caption ? <Text as="p" breakWord>{str(selected.payload.caption)}</Text> : null}
                     </BlockStack>
+                  ) : selected.action_type === 'social_tiktok' ? (
+                    <BlockStack gap="100">
+                      <Text as="p" tone="subdued" breakWord>{str(selected.payload.media_url)} · {str(selected.payload.media_type)} · {str(selected.payload.privacy_level)}</Text>
+                      <Text as="p" breakWord>{str(selected.payload.caption)}</Text>
+                    </BlockStack>
+                  ) : selected.action_type === 'social_pinterest' ? (
+                    <BlockStack gap="100">
+                      <Text as="p" fontWeight="semibold">{str(selected.payload.title)}</Text>
+                      <Text as="p" breakWord>{str(selected.payload.description)}</Text>
+                      <Text as="p" tone="subdued">Board: {str(selected.payload.board_id)}</Text>
+                      {selected.payload.link ? <Text as="p" tone="subdued" breakWord>{str(selected.payload.link)}</Text> : null}
+                    </BlockStack>
+                  ) : selected.action_type === 'social_youtube' ? (
+                    <BlockStack gap="100">
+                      <Text as="p" fontWeight="semibold">{str(selected.payload.title)}</Text>
+                      <Text as="p" breakWord>{str(selected.payload.description)}</Text>
+                      <Text as="p" tone="subdued" breakWord>{str(selected.payload.video_url)} · {str(selected.payload.privacy_status)}</Text>
+                    </BlockStack>
+                  ) : (
+                    <BlockStack gap="100"><Text as="p" breakWord>{str(selected.payload.text)}</Text></BlockStack>
                   )}
                 </BlockStack>
 

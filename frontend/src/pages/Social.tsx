@@ -92,6 +92,7 @@ export default function Social() {
   const [linkedinAccountId, setLinkedinAccountId] = useState('');
   const [linkedinText, setLinkedinText] = useState('');
   const [publishingProvider, setPublishingProvider] = useState<string | null>(null);
+  const providerRequestKeyRef = useRef(newPublishingRequestKey());
 
   const load = useCallback(() => {
     setLoading(true);
@@ -281,20 +282,21 @@ export default function Social() {
     }
   };
 
-  const publishProvider = async (provider: string, path: string, payload: Record<string, unknown>, clear: () => void) => {
+  const publishProvider = async (provider: string, payload: Record<string, unknown>, clear: () => void) => {
     setError(null);
     setPublishingProvider(provider);
     try {
-      const res = await api.post(path, payload);
-      if (res.data?.audit_recorded === false) {
-        showToast('Provider accepted the request, but Mia could not save activity history');
-      } else {
-        const status = res.data?.status === 'processing' ? 'Publishing started' : 'Published successfully';
-        showToast(provider === 'youtube' ? 'YouTube video uploaded' : status + ' to ' + provider[0].toUpperCase() + provider.slice(1));
-      }
+      await api.post('/publishing/requests', {
+        action_type: 'social_' + provider,
+        idempotency_key: providerRequestKeyRef.current,
+        payload,
+      });
+      providerRequestKeyRef.current = newPublishingRequestKey();
       clear();
+      showToast('Added to the publishing approval queue');
+      navigate('/publishing');
     } catch (err) {
-      setError(errorMessage(err, 'Could not publish to ' + provider));
+      setError(errorMessage(err, 'Could not add this post to the approval queue'));
     } finally {
       setPublishingProvider(null);
     }
@@ -439,7 +441,7 @@ export default function Social() {
             {notice && <Banner tone="success" onDismiss={() => setNotice(null)}><p>{notice}</p></Banner>}
             {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
             <Banner tone="info" title="Publishing approval coverage">
-              <p>Facebook and Instagram composer posts go to the approval queue. TikTok, Pinterest, YouTube, and LinkedIn actions below still use direct provider publishing and do not pass through that queue yet. Review those posts carefully before submitting; we are keeping the difference visible until those channels are migrated to the same approval workflow.</p>
+              <p>Facebook, Instagram, TikTok, Pinterest, YouTube, and LinkedIn posts all enter the same approval queue. Creating a request does not publish it; an authorized user must approve it and then execute it from Publishing.</p>
             </Banner>
 
             <Card>
@@ -495,7 +497,7 @@ export default function Social() {
                 <TextField label="Caption" value={tiktokCaption} onChange={setTiktokCaption} multiline={3} autoComplete="off" maxLength={4000} />
                 <Select label="Privacy" options={[{label:'Only me (safe default)',value:'SELF_ONLY'},{label:'Public',value:'PUBLIC_TO_EVERYONE'}]} value={tiktokPrivacy} onChange={setTiktokPrivacy} />
                 <Banner tone="info"><p>TikTok requires the approved Content Posting API, verified media URL domain, and appropriate publishing scopes. Unreviewed apps may be limited to private posts.</p></Banner>
-                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'tiktok'} disabled={!tiktokMediaUrl.trim() || !tiktokCaption.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('tiktok','/social/tiktok/publish',{account_id:Number(tiktokAccountId || accounts.find((a) => a.provider === 'tiktok')?.id),media_url:tiktokMediaUrl,caption:tiktokCaption,media_type:tiktokMediaType,privacy_level:tiktokPrivacy},() => {setTiktokCaption('');setTiktokMediaUrl('');})}>Publish to TikTok</Button></InlineStack>
+                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'tiktok'} disabled={!tiktokMediaUrl.trim() || !tiktokCaption.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('tiktok',{account_id:Number(tiktokAccountId || accounts.find((a) => a.provider === 'tiktok')?.id),media_url:tiktokMediaUrl,caption:tiktokCaption,media_type:tiktokMediaType,privacy_level:tiktokPrivacy},() => {setTiktokCaption('');setTiktokMediaUrl('');})}>Add to approval queue</Button></InlineStack>
               </BlockStack></Card>
             )}
 
@@ -512,7 +514,7 @@ export default function Social() {
                 <TextField label="Pin title" value={pinterestTitle} onChange={setPinterestTitle} autoComplete="off" maxLength={100} />
                 <TextField label="Description" value={pinterestDescription} onChange={setPinterestDescription} multiline={3} autoComplete="off" maxLength={800} />
                 <TextField label="Destination link (optional)" type="url" value={pinterestLink} onChange={setPinterestLink} autoComplete="url" />
-                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'pinterest'} disabled={!pinterestBoardId.trim() || !pinterestImageUrl.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('pinterest','/social/pinterest/publish',{account_id:Number(pinterestAccountId || accounts.find((a) => a.provider === 'pinterest')?.id),board_id:pinterestBoardId,image_url:pinterestImageUrl,title:pinterestTitle,description:pinterestDescription,link:pinterestLink || null},() => {setPinterestTitle('');setPinterestDescription('');setPinterestImageUrl('');setPinterestLink('');})}>Publish Pin</Button></InlineStack>
+                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'pinterest'} disabled={!pinterestBoardId.trim() || !pinterestImageUrl.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('pinterest',{account_id:Number(pinterestAccountId || accounts.find((a) => a.provider === 'pinterest')?.id),board_id:pinterestBoardId,image_url:pinterestImageUrl,title:pinterestTitle,description:pinterestDescription,link:pinterestLink || null},() => {setPinterestTitle('');setPinterestDescription('');setPinterestImageUrl('');setPinterestLink('');})}>Add to approval queue</Button></InlineStack>
               </BlockStack></Card>
             )}
 
@@ -523,7 +525,7 @@ export default function Social() {
                 <TextField label="Video title" value={youtubeTitle} onChange={setYoutubeTitle} autoComplete="off" maxLength={100} />
                 <TextField label="Description" value={youtubeDescription} onChange={setYoutubeDescription} multiline={3} autoComplete="off" maxLength={5000} />
                 <Select label="Visibility" options={[{label:'Private (safe default)',value:'private'},{label:'Unlisted',value:'unlisted'},{label:'Public',value:'public'}]} value={youtubePrivacy} onChange={setYoutubePrivacy} />
-                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'youtube'} disabled={!youtubeVideoUrl.trim() || !youtubeTitle.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('youtube','/social/youtube/publish',{account_id:Number(youtubeAccountId || accounts.find((a) => a.provider === 'youtube')?.id),video_url:youtubeVideoUrl,title:youtubeTitle,description:youtubeDescription,privacy_status:youtubePrivacy},() => {setYoutubeTitle('');setYoutubeDescription('');setYoutubeVideoUrl('');})}>Upload video</Button></InlineStack>
+                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'youtube'} disabled={!youtubeVideoUrl.trim() || !youtubeTitle.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('youtube',{account_id:Number(youtubeAccountId || accounts.find((a) => a.provider === 'youtube')?.id),video_url:youtubeVideoUrl,title:youtubeTitle,description:youtubeDescription,privacy_status:youtubePrivacy},() => {setYoutubeTitle('');setYoutubeDescription('');setYoutubeVideoUrl('');})}>Add to approval queue</Button></InlineStack>
               </BlockStack></Card>
             )}
 
@@ -531,7 +533,7 @@ export default function Social() {
               <Card><BlockStack gap="300"><Text as="h2" variant="headingMd">Publish to LinkedIn</Text>
                 <Select label="LinkedIn member" options={accounts.filter((a) => a.provider === 'linkedin').map((a) => ({ label: a.account_name, value: String(a.id) }))} value={linkedinAccountId || String(accounts.find((a) => a.provider === 'linkedin')?.id || '')} onChange={setLinkedinAccountId} />
                 <TextField label="Post text" value={linkedinText} onChange={setLinkedinText} multiline={5} autoComplete="off" maxLength={3000} showCharacterCount />
-                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'linkedin'} disabled={!linkedinText.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('linkedin','/social/linkedin/publish',{account_id:Number(linkedinAccountId || accounts.find((a) => a.provider === 'linkedin')?.id),text:linkedinText},() => setLinkedinText(''))}>Publish to LinkedIn</Button></InlineStack>
+                <InlineStack align="end"><Button variant="primary" loading={publishingProvider === 'linkedin'} disabled={!linkedinText.trim() || Boolean(publishingProvider)} onClick={() => publishProvider('linkedin',{account_id:Number(linkedinAccountId || accounts.find((a) => a.provider === 'linkedin')?.id),text:linkedinText},() => setLinkedinText(''))}>Add to approval queue</Button></InlineStack>
               </BlockStack></Card>
             )}
 
