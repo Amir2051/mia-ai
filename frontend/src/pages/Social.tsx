@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Badge,
@@ -31,6 +31,15 @@ type Post = { id: string; message?: string; caption?: string; created_time?: str
 type PlatformConfig = { provider: string; label: string; configured: boolean; redirect_uri: string; required_env: string[] };
 
 const TYPE_LABELS: Record<string, string> = { facebook_page: 'Facebook Page', instagram_business: 'Instagram', tiktok: 'TikTok', pinterest: 'Pinterest', youtube: 'YouTube', linkedin: 'LinkedIn' };
+function newPublishingRequestKey(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `social-${crypto.randomUUID()}`;
+  } catch {
+    // Keep a collision-resistant fallback for older embedded browsers.
+  }
+  return `social-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 const EXTRA_PLATFORMS = [
   { id: 'tiktok', label: 'TikTok', description: 'Connect a TikTok account and publish supported video or photo posts.' },
   { id: 'pinterest', label: 'Pinterest', description: 'Connect Pinterest and publish product Pins to a board.' },
@@ -54,6 +63,7 @@ export default function Social() {
   const [instagramCaption, setInstagramCaption] = useState('');
   const [publishing, setPublishing] = useState(false);
   const [instagramPublishing, setInstagramPublishing] = useState(false);
+  const requestKeyRef = useRef(newPublishingRequestKey());
   const [posts, setPosts] = useState<Record<number, Post[]>>({});
   const [instagramPosts, setInstagramPosts] = useState<Record<number, Post[]>>({});
   const [loadingPosts, setLoadingPosts] = useState<number | null>(null);
@@ -325,17 +335,22 @@ export default function Social() {
     setPublishing(true);
     setError(null);
     try {
-      const res = await api.post('/social/meta/facebook/publish', { account_id: Number(accountId), message: message.trim(), link: link.trim() || null });
+      const payload = { account_id: Number(accountId), message: message.trim(), ...(link.trim() ? { link: link.trim() } : {}) };
+      const res = await api.post('/publishing/requests', {
+        action_type: 'meta_facebook',
+        idempotency_key: requestKeyRef.current,
+        payload,
+      });
+      const requestId = Number(res.data?.action?.id);
+      requestKeyRef.current = newPublishingRequestKey();
       setMessage('');
       setLink('');
-      showToast(res.data?.audit_recorded === false ? 'Posted to Facebook, but activity history could not be saved' : 'Posted to Facebook');
-      setPosts((value) => {
-        const next = { ...value };
-        delete next[Number(accountId)];
-        return next;
-      });
+      showToast(res.data?.created === false ? 'This Facebook post is already in your approval queue.' : 'Facebook post sent to your approval queue. Nothing has been published yet.');
+      navigate('/publishing', { state: requestId ? { selectedRequestId: requestId } : undefined });
     } catch (err) {
-      setError(errorMessage(err, 'Facebook did not accept the post'));
+      // Keep the same idempotency key after an uncertain response so a retry
+      // cannot silently create a duplicate publishing request.
+      setError(errorMessage(err, 'Could not send this Facebook post for approval'));
     } finally {
       setPublishing(false);
     }
@@ -346,20 +361,22 @@ export default function Social() {
     setInstagramPublishing(true);
     setError(null);
     try {
-      const res = await api.post('/social/meta/instagram/publish', {
-        account_id: Number(accountId),
-        image_url: instagramImageUrl.trim(),
-        caption: instagramCaption.trim(),
+      const res = await api.post('/publishing/requests', {
+        action_type: 'meta_instagram',
+        idempotency_key: requestKeyRef.current,
+        payload: {
+          account_id: Number(accountId),
+          image_url: instagramImageUrl.trim(),
+          caption: instagramCaption.trim(),
+        },
       });
+      const requestId = Number(res.data?.action?.id);
+      requestKeyRef.current = newPublishingRequestKey();
       setInstagramCaption('');
-      showToast(res.data?.audit_recorded === false ? 'Published to Instagram, but activity history could not be saved' : 'Published to Instagram');
-      setInstagramPosts((value) => {
-        const next = { ...value };
-        delete next[Number(accountId)];
-        return next;
-      });
+      showToast(res.data?.created === false ? 'This Instagram post is already in your approval queue.' : 'Instagram post sent to your approval queue. Nothing has been published yet.');
+      navigate('/publishing', { state: requestId ? { selectedRequestId: requestId } : undefined });
     } catch (err) {
-      setError(errorMessage(err, 'Instagram did not accept the post. Confirm the Page is linked to an Instagram professional account and the image URL is publicly accessible over HTTPS.'));
+      setError(errorMessage(err, 'Could not send this Instagram post for approval. Confirm the image URL is publicly accessible over HTTPS.'));
     } finally {
       setInstagramPublishing(false);
     }
@@ -413,7 +430,7 @@ export default function Social() {
   return (
     <Page
       title="Social"
-      subtitle="Connect your social pages, create campaigns with Mia, and publish directly where supported"
+      subtitle="Connect social accounts, prepare channel-specific content, and submit supported posts for approval before publishing"
       primaryAction={{ content: 'Connect Meta', onAction: connectMeta }}
     >
       <Layout>
@@ -421,6 +438,9 @@ export default function Social() {
           <BlockStack gap="400">
             {notice && <Banner tone="success" onDismiss={() => setNotice(null)}><p>{notice}</p></Banner>}
             {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+            <Banner tone="info" title="Publishing approval coverage">
+              <p>Facebook and Instagram composer posts go to the approval queue. TikTok, Pinterest, YouTube, and LinkedIn actions below still use direct provider publishing and do not pass through that queue yet. Review those posts carefully before submitting; we are keeping the difference visible until those channels are migrated to the same approval workflow.</p>
+            </Banner>
 
             <Card>
               <BlockStack gap="300">
@@ -550,13 +570,13 @@ export default function Social() {
                           autoComplete="off"
                           maxLength={5000}
                           showCharacterCount
-                          helpText="Tip: generate copy in SEO & marketing, then paste it here."
+                          helpText="Generate copy in SEO & marketing, then submit it here. Mia sends it to Publishing for review; it is not posted until you approve and execute it."
                         />
                         <TextField label="Link (optional)" type="url" value={link} onChange={setLink} autoComplete="off" placeholder="https://" />
                       </FormLayout>
                       <InlineStack align="end">
-                        <Button variant="primary" icon={SendIcon} onClick={publish} loading={publishing} disabled={!message.trim()}>
-                          Publish to Facebook
+                        <Button variant="primary" icon={SendIcon} onClick={publish} loading={publishing} disabled={!message.trim() || publishing}>
+                          Submit for approval
                         </Button>
                       </InlineStack>
                     </BlockStack>
@@ -597,12 +617,12 @@ export default function Social() {
                           autoComplete="off"
                           maxLength={2200}
                           showCharacterCount
-                          helpText="Generate campaign copy in SEO & marketing, then paste and review it here."
+                          helpText="Generate campaign copy in SEO & marketing, then submit it here. Mia sends it to Publishing for review; it is not posted until you approve and execute it."
                         />
                       </FormLayout>
                       <InlineStack align="end">
-                        <Button variant="primary" icon={SendIcon} onClick={publishInstagram} loading={instagramPublishing} disabled={!instagramImageUrl.trim() || !instagramCaption.trim() || !instagramPages.some((page) => String(page.id) === accountId)}>
-                          Publish to Instagram
+                        <Button variant="primary" icon={SendIcon} onClick={publishInstagram} loading={instagramPublishing} disabled={!instagramImageUrl.trim() || !instagramCaption.trim() || !instagramPages.some((page) => String(page.id) === accountId) || instagramPublishing}>
+                          Submit for approval
                         </Button>
                       </InlineStack>
                     </BlockStack>

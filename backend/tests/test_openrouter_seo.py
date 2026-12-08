@@ -204,3 +204,20 @@ def test_seo_meta_description_fallback_is_in_recommended_length():
     assert "Inventory Not Tracked Snowboard" in description
     assert 30 <= len(title) <= 70
     assert title.casefold().count("snowboard") == 1
+
+
+def test_marketing_prompt_includes_campaign_brief_without_promoting_it_to_product_facts():
+    from app.services.seo import marketing_prompt
+
+    messages = marketing_prompt(
+        {"id": "gid://shopify/Product/1", "title": "Ceramic Pour Over", "descriptionHtml": "<p>A ceramic pour-over brewer for preparing coffee at home.</p>"},
+        merchant_notes=["Brand voice: helpful"],
+        campaign_brief={"objective": "awareness", "audience": "New home coffee brewers", "tone": "educational"},
+    )
+
+    system_prompt = messages[0]["content"]
+    user_prompt = messages[1]["content"]
+    assert "not verified product facts" in system_prompt
+    assert '"objective": "awareness"' in user_prompt
+    assert '"audience": "New home coffee brewers"' in user_prompt
+    assert '"tone": "educational"' in user_prompt

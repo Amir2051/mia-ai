@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '@shopify/polaris';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../lib/session', () => ({
@@ -38,6 +39,12 @@ function serveList(actions: Action[]) {
     if (url === '/social/accounts') {
       return Promise.resolve({ data: { connected: true, accounts: [{ id: 7, account_type: 'facebook_page', account_name: 'Demo Page' }] } });
     }
+    if (url === '/products/?q=') {
+      return Promise.resolve({ data: { data: { products: { edges: [{ node: { id: 'gid://shopify/Product/123', title: 'Garden Kit' } }] } } } });
+    }
+    if (url === '/products/sales-channels') {
+      return Promise.resolve({ data: { data: { publications: { edges: [{ node: { id: 'gid://shopify/Publication/5', catalog: { title: 'Online Store' } } }] } } } });
+    }
     const m = /\/publishing\/requests\/(\d+)$/.exec(url);
     if (m) {
       const one = actions.find((a) => String(a.id) === m[1]);
@@ -47,11 +54,13 @@ function serveList(actions: Action[]) {
   });
 }
 
-function renderPage() {
+function renderPage(initialEntry: string | { pathname: string; state?: unknown } = '/publishing') {
   return render(
-    <AppProvider i18n={{}}>
-      <Publishing />
-    </AppProvider>,
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <AppProvider i18n={{}}>
+        <Publishing />
+      </AppProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -75,6 +84,13 @@ describe('Publishing workflow', () => {
     serveList([]);
     renderPage();
     expect(await screen.findByText(/No publishing requests yet/i)).toBeTruthy();
+  });
+
+  it('opens the request passed from the Social composer', async () => {
+    serveList([fb()]);
+    renderPage({ pathname: '/publishing', state: { selectedRequestId: 1 } });
+    expect(await screen.findByText('Review request #1')).toBeTruthy();
+    expect(screen.getByText('Autumn linen sale is live')).toBeTruthy();
   });
 
   it('shows an error with retry when the queue fails to load', async () => {
@@ -102,6 +118,21 @@ describe('Publishing workflow', () => {
     expect(body.payload).toEqual({ account_id: 7, message: 'Autumn linen sale is live' });
     // Creating must never call approve/execute.
     expect(mockedApi.post.mock.calls.every((call: any[]) => !/approve|execute/.test(call[0]))).toBe(true);
+  });
+
+  it('creates Shopify publishing requests using catalog and channel pickers instead of manual IDs', async () => {
+    serveList([]);
+    mockedApi.post.mockResolvedValueOnce({ data: { created: true, action: fb() } });
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Shopify product'), { target: { value: 'gid://shopify/Product/123' } });
+    fireEvent.click(await screen.findByLabelText('Online Store'));
+    fireEvent.click(screen.getByRole('button', { name: /create request/i }));
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/publishing/requests', expect.objectContaining({
+      action_type: 'shopify_product_channels',
+      payload: { product_id: 'gid://shopify/Product/123', publication_ids: ['gid://shopify/Publication/5'], publish: true },
+    })));
   });
 
   it('approves a pending request through the server', async () => {
@@ -178,12 +209,12 @@ describe('Publishing workflow', () => {
   });
 
   it('shows the exact submitted content and destination in the review', async () => {
-    serveList([fb({ payload: { account_id: 42, message: 'Exact review content ABC' } })]);
+    serveList([fb({ payload: { account_id: 7, message: 'Exact review content ABC' } })]);
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /review request 1/i }));
     const heading = await screen.findByText(/Review request #1/i);
     expect(heading).toBeTruthy();
     expect(await screen.findByText('Exact review content ABC')).toBeTruthy();
-    expect(screen.getAllByText(/account #42/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Facebook · Demo Page/i).length).toBeGreaterThan(0);
   });
 });

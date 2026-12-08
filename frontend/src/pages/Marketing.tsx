@@ -19,6 +19,7 @@ import {
   Tabs,
   Tag,
   Text,
+  TextField,
 } from '@shopify/polaris';
 import { ImageIcon, MagicIcon, MegaphoneIcon, SearchIcon } from '@shopify/polaris-icons';
 import api from '../services/api';
@@ -47,6 +48,9 @@ export default function Marketing() {
   const navigate = useNavigate();
   const [products, setProducts] = useState<Product[]>([]);
   const [productId, setProductId] = useState('');
+  const [objective, setObjective] = useState('sales');
+  const [audience, setAudience] = useState('');
+  const [tone, setTone] = useState('warm');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +123,7 @@ export default function Marketing() {
         setCurrent(res.data.product);
         setTab(0);
       } else if (kind === 'marketing') {
-        const res = await api.post('/seo/marketing', { product_id: productId });
+        const res = await api.post('/seo/marketing', { product_id: productId, brief: { objective, audience: audience.trim(), tone } });
         if (res.data?.audit_recorded === false) showToast('Campaign preview generated, but activity history could not be saved');
         setMarketing(res.data.result);
         setTab(1);
@@ -129,7 +133,7 @@ export default function Marketing() {
         setImage(res.data.image || null);
         setTab(2);
       } else {
-        const res = await api.post('/seo/full-campaign', { product_id: productId });
+        const res = await api.post('/seo/full-campaign', { product_id: productId, brief: { objective, audience: audience.trim(), tone } });
         if (res.data?.audit_recorded === false) showToast('Campaign prepared, but activity history could not be saved');
         setCurrent(res.data.product);
         setSeo(res.data.seo);
@@ -219,9 +223,55 @@ export default function Marketing() {
                   }}
                   disabled={!products.length || busy !== null}
                 />
+                <Divider />
+                <BlockStack gap="300">
+                  <BlockStack gap="100">
+                    <Text as="h2" variant="headingMd">Build your campaign</Text>
+                    <Text as="p" tone="subdued">Set the direction first. Mia will use your brief with the selected product's verified Shopify details.</Text>
+                  </BlockStack>
+                  <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
+                    <Select
+                      label="Campaign objective"
+                      options={[
+                        { label: 'Drive sales', value: 'sales' },
+                        { label: 'Increase awareness', value: 'awareness' },
+                        { label: 'Bring visitors to the store', value: 'traffic' },
+                        { label: 'Launch a product', value: 'launch' },
+                        { label: 'Build engagement', value: 'engagement' },
+                      ]}
+                      value={objective}
+                      onChange={setObjective}
+                      disabled={busy !== null}
+                    />
+                    <Select
+                      label="Brand voice"
+                      options={[
+                        { label: 'Warm and approachable', value: 'warm' },
+                        { label: 'Premium and refined', value: 'premium' },
+                        { label: 'Playful and energetic', value: 'playful' },
+                        { label: 'Educational and helpful', value: 'educational' },
+                        { label: 'Direct and concise', value: 'direct' },
+                      ]}
+                      value={tone}
+                      onChange={setTone}
+                      disabled={busy !== null}
+                    />
+                  </InlineGrid>
+                  <TextField
+                    label="Intended audience"
+                    value={audience}
+                    onChange={setAudience}
+                    placeholder="e.g. First-time home cooks looking for practical kitchen tools"
+                    helpText="Optional. Describe who you want to reach; Mia won't treat this as verified product research."
+                    autoComplete="off"
+                    maxLength={300}
+                    showCharacterCount
+                    disabled={busy !== null}
+                  />
+                </BlockStack>
                 <InlineStack gap="200" wrap>
                   <Button variant="primary" icon={MagicIcon} onClick={() => call('campaign')} loading={busy === 'campaign'} disabled={!productId || busy !== null}>
-                    Generate everything
+                    Build campaign package
                   </Button>
                   <Button icon={SearchIcon} onClick={() => call('seo')} loading={busy === 'seo'} disabled={!productId || busy !== null}>
                     SEO package
@@ -299,6 +349,28 @@ export default function Marketing() {
                   {tab === 1 &&
                     (marketing ? (
                       <BlockStack gap="300">
+                        <Card>
+                          <BlockStack gap="200">
+                            <InlineStack align="space-between" blockAlign="center">
+                              <Text as="h3" variant="headingSm">Campaign direction</Text>
+                              <Badge tone="info">{objective.replace(/_/g, ' ')}</Badge>
+                            </InlineStack>
+                            <InlineStack gap="200" wrap>
+                              <Tag>{`Voice: ${tone}`}</Tag>
+                              {audience.trim() ? <Tag>{`Audience: ${audience.trim()}`}</Tag> : <Tag>Audience: not specified</Tag>}
+                            </InlineStack>
+                            <Text as="p" variant="bodySm" tone="subdued">Mia uses the objective and voice to shape channel copy. Audience is guidance only, not verified customer research; product claims stay grounded in the selected Shopify listing.</Text>
+                          </BlockStack>
+                        </Card>
+                        {(image || marketing.enhanced_image_url || marketing.image_url) && (
+                          <Card>
+                            <BlockStack gap="200">
+                              <Text as="h3" variant="headingSm">Creative preview</Text>
+                              <img className="mia-thumb" src={image || marketing.enhanced_image_url || marketing.image_url || ''} alt={`Campaign creative for ${marketing.product_title || selected?.title || 'product'}`} />
+                              <Text as="p" variant="bodySm" tone="subdued">Preview only. The original Shopify product image is not changed.</Text>
+                            </BlockStack>
+                          </Card>
+                        )}
                         <MarketingCopy result={marketing} />
                         <InlineStack>
                           <Button
@@ -314,7 +386,7 @@ export default function Marketing() {
                             Send campaign to Social
                           </Button>
                         </InlineStack>
-                        <Text as="p" tone="subdued">Mia will prefill the social composer. Review the copy, choose an authorized Page, and explicitly publish it.</Text>
+                        <Text as="p" tone="subdued">Mia will prefill the social composer. Choose an authorized Page and submit the post to Publishing for review. It is not published until you approve and execute it.</Text>
                       </BlockStack>
                     ) : <Text as="p" tone="subdued">Generate campaign copy to see it here.</Text>)}
                   {tab === 2 &&

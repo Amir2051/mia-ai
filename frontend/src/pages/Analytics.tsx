@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Banner,
   Badge,
+  Button,
   BlockStack,
   Box,
   Card,
@@ -19,6 +20,7 @@ import StatCard from '../components/StatCard';
 import { CardSkeleton, ErrorBanner, NotConnected, PageSkeleton } from '../components/states';
 import { errorMessage, formatDateTime, formatMoney, formatNumber } from '../lib/format';
 import { useSession } from '../lib/session';
+import { useNavigate } from 'react-router-dom';
 
 type Summary = {
   revenue?: number | null;
@@ -40,6 +42,9 @@ type Summary = {
   recent_sales?: Array<{ id?: string | null; name?: string | null; created_at?: string | null; amount?: number | null; currency?: string | null; financial_status?: string | null; cancelled_at?: string | null; is_cancelled?: boolean }> | null;
 };
 
+type MarketingEvent = { id: number; action: string; created_at?: string | null; details?: Record<string, unknown> };
+type PublishingActionSummary = { id: number; status: string; action_type: string; created_at?: string | null };
+
 const RANGES = [
   { label: 'Last 7 days', value: '7' },
   { label: 'Last 30 days', value: '30' },
@@ -55,10 +60,15 @@ const isoDate = (date: Date) => (
 
 export default function Analytics() {
   const session = useSession();
+  const navigate = useNavigate();
   const [range, setRange] = useState('30');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [data, setData] = useState<Summary | null>(null);
+  const [marketingEvents, setMarketingEvents] = useState<MarketingEvent[]>([]);
+  const [publishingActions, setPublishingActions] = useState<PublishingActionSummary[]>([]);
+  const [workflowError, setWorkflowError] = useState<string | null>(null);
+  const [workflowLoading, setWorkflowLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,6 +99,25 @@ export default function Analytics() {
     if (session.connected) load();
   }, [session.connected, load]);
 
+  useEffect(() => {
+    if (!session.connected) return;
+    setWorkflowLoading(true);
+    Promise.allSettled([api.get('/seo/history'), api.get('/publishing/requests')])
+      .then(([history, queue]) => {
+        let failed = false;
+        if (history.status === 'fulfilled') {
+          const rows = history.value.data?.items;
+          setMarketingEvents(Array.isArray(rows) ? rows as MarketingEvent[] : []);
+        } else failed = true;
+        if (queue.status === 'fulfilled') {
+          const rows = queue.value.data?.actions;
+          setPublishingActions(Array.isArray(rows) ? rows as PublishingActionSummary[] : []);
+        } else failed = true;
+        setWorkflowError(failed ? 'Some marketing workflow records could not be loaded. Sales analytics are shown separately.' : null);
+      })
+      .finally(() => setWorkflowLoading(false));
+  }, [session.connected]);
+
   if (session.loading) return <PageSkeleton title="Analytics" withAside />;
   if (!session.connected) return <NotConnected title="Analytics" error={session.error} />;
 
@@ -96,6 +125,14 @@ export default function Analytics() {
   const topProducts = data?.top_products ?? [];
   const topRevenue = Math.max(1, ...topProducts.map((product) => product.revenue ?? 0));
   const sales = data?.recent_sales ?? [];
+  const pendingApprovals = publishingActions.filter((action) => action.status === 'pending_approval').length;
+  const approvedToPublish = publishingActions.filter((action) => action.status === 'approved').length;
+  const publishedActions = publishingActions.filter((action) => action.status === 'published').length;
+  const reviewActions = publishingActions.filter((action) => action.status === 'needs_review').length;
+  const campaignEvents = marketingEvents.filter((event) => event.action.startsWith('marketing.'));
+  const campaignPreviews = campaignEvents.filter((event) => event.action === 'marketing.campaign_preview' || event.action === 'marketing.preview').length;
+  const recentCampaignProductTitles = new Set(campaignEvents.map((event) => String(event.details?.product_title ?? '').trim().toLocaleLowerCase()).filter(Boolean));
+  const salesForCampaignProducts = topProducts.filter((product) => recentCampaignProductTitles.has(String(product.title ?? '').trim().toLocaleLowerCase()));
 
   return (
     <Page title="Analytics" subtitle="Sales from your Shopify orders">
@@ -125,6 +162,56 @@ export default function Analytics() {
             <Text as="p">{data.customer_count_warning}</Text>
           </Banner>
         )}
+
+        <Card>
+          <BlockStack gap="300">
+            <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
+              <BlockStack gap="050">
+                <Text as="h2" variant="headingMd">Marketing workflow performance</Text>
+                <Text as="p" variant="bodySm" tone="subdued">Campaign and publishing activity from your latest recorded workflow events.</Text>
+              </BlockStack>
+              <Button onClick={() => navigate('/publishing')}>Review publishing queue</Button>
+            </InlineStack>
+            {workflowError && <Banner tone="warning"><Text as="p">{workflowError}</Text></Banner>}
+            <InlineGrid columns={{ xs: 2, md: 4 }} gap="300">
+              <StatCard label="Campaign previews" value={formatNumber(campaignPreviews)} loading={workflowLoading} helpText="From the latest 50 marketing audit events." />
+              <StatCard label="Awaiting approval" value={formatNumber(pendingApprovals)} loading={workflowLoading} />
+              <StatCard label="Approved to publish" value={formatNumber(approvedToPublish)} loading={workflowLoading} />
+              <StatCard label="Published actions" value={formatNumber(publishedActions)} loading={workflowLoading} />
+            </InlineGrid>
+            {reviewActions > 0 && <Banner tone="warning" title={`${reviewActions} action${reviewActions === 1 ? '' : 's'} need manual review`}><Text as="p">Check the destination channel before retrying. Mia does not automatically retry uncertain publishing outcomes.</Text></Banner>}
+            <Text as="p" variant="bodySm" tone="subdued">These are workflow counts, not marketing-attributed sales. Shopify order revenue is shown separately until reliable campaign attribution is available.</Text>
+            {campaignEvents.length > 0 && (
+              <BlockStack gap="200">
+                <Text as="h3" variant="headingSm">Recent campaign activity</Text>
+                {campaignEvents.slice(0, 5).map((event) => (
+                  <InlineStack key={event.id} align="space-between" blockAlign="center" gap="300">
+                    <BlockStack gap="050">
+                      <Text as="span" fontWeight="medium">{String(event.details?.product_title ?? event.action.replace(/[._]/g, ' '))}</Text>
+                      <Text as="span" variant="bodySm" tone="subdued">{event.action.replace(/[._]/g, ' ')} · {event.created_at ? formatDateTime(event.created_at) : 'Time unavailable'}</Text>
+                    </BlockStack>
+                    <Badge tone={String(event.details?.status ?? '').includes('failed') ? 'critical' : 'info'}>{String(event.details?.status ?? 'recorded').replace(/_/g, ' ')}</Badge>
+                  </InlineStack>
+                ))}
+              </BlockStack>
+            )}
+            {salesForCampaignProducts.length > 0 && (
+              <BlockStack gap="200">
+                <Text as="h3" variant="headingSm">Store sales for recently marketed products</Text>
+                <Text as="p" variant="bodySm" tone="subdued">These products appear in both recent campaign activity and the selected Shopify sales period. This is a product-level comparison, not proof that a campaign generated the sales.</Text>
+                {salesForCampaignProducts.slice(0, 5).map((product, index) => (
+                  <InlineStack key={`${product.title}-${product.sku}-${index}`} align="space-between" blockAlign="center">
+                    <BlockStack gap="050">
+                      <Text as="span" fontWeight="medium">{product.title || 'Untitled product'}</Text>
+                      <Text as="span" variant="bodySm" tone="subdued">{formatNumber(product.units_sold ?? 0)} units sold</Text>
+                    </BlockStack>
+                    <Text as="span" numeric>{formatMoney(product.revenue ?? 0, currency)}</Text>
+                  </InlineStack>
+                ))}
+              </BlockStack>
+            )}
+          </BlockStack>
+        </Card>
 
         <InlineGrid columns={{ xs: 2, md: 4 }} gap="400">
           <StatCard

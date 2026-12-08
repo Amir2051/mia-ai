@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Badge,
   Banner,
@@ -9,6 +10,7 @@ import {
   Checkbox,
   FormLayout,
   InlineStack,
+  InlineGrid,
   Layout,
   Page,
   Select,
@@ -78,21 +80,24 @@ function newKey(): string {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function destinationSummary(a: PublishingAction): string {
+function destinationSummary(a: PublishingAction, pages: Array<{ value: string; label: string }> = []): string {
   if (a.action_type === 'shopify_product_channels') {
     const count = asArray(a.payload.publication_ids).length;
     const verb = a.payload.publish === false ? 'Unpublish from' : 'Publish to';
     return `${verb} ${count} sales channel${count === 1 ? '' : 's'}`;
   }
-  if (a.action_type === 'meta_facebook') return `Facebook Page · account #${str(a.payload.account_id)}`;
-  return `Instagram · account #${str(a.payload.account_id)}`;
+  const page = pages.find((item) => item.value === String(a.payload.account_id));
+  const account = page?.label.replace(/ \(#\d+\)$/, '') || 'connected Page';
+  return `${a.action_type === 'meta_facebook' ? 'Facebook' : 'Instagram'} · ${account}`;
 }
 
 export default function Publishing() {
   const session = useSession();
+  const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
   const [actions, setActions] = useState<PublishingAction[]>([]);
+  const [statusFilter, setStatusFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const busyRef = useRef(false);
@@ -100,7 +105,6 @@ export default function Publishing() {
   const [actionType, setActionType] = useState<ActionType>('shopify_product_channels');
   const [idempotencyKey, setIdempotencyKey] = useState(newKey());
   const [productId, setProductId] = useState('');
-  const [publicationIds, setPublicationIds] = useState('');
   const [publish, setPublish] = useState(true);
   const [accountId, setAccountId] = useState('');
   const [message, setMessage] = useState('');
@@ -109,23 +113,32 @@ export default function Publishing() {
   const [caption, setCaption] = useState('');
   const [formError, setFormError] = useState('');
   const [pages, setPages] = useState<Array<{ value: string; label: string }>>([]);
+  const [productOptions, setProductOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [publicationOptions, setPublicationOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [selectedPublicationIds, setSelectedPublicationIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
       const res = await api.get('/publishing/requests');
       const rows = res.data?.actions;
       setActions(Array.isArray(rows) ? (rows as PublishingAction[]) : []);
-      try {
-        const accRes = await api.get('/social/accounts');
-        const accs = Array.isArray(accRes.data?.accounts) ? accRes.data.accounts : [];
-        setPages(
-          accs
-            .filter((a: any) => a.account_type === 'facebook_page')
-            .map((a: any) => ({ value: String(a.id), label: `${a.account_name ?? 'Facebook Page'} (#${a.id})` })),
-        );
-      } catch {
-        setPages([]);
-      }
+      const [accountsResult, productsResult, channelsResult] = await Promise.allSettled([
+        api.get('/social/accounts'),
+        api.get('/products/?q='),
+        api.get('/products/sales-channels'),
+      ]);
+      if (accountsResult.status === 'fulfilled') {
+        const accs = Array.isArray(accountsResult.value.data?.accounts) ? accountsResult.value.data.accounts : [];
+        setPages(accs.filter((a: any) => a.account_type === 'facebook_page').map((a: any) => ({ value: String(a.id), label: `${a.account_name ?? 'Facebook Page'} (#${a.id})` })));
+      } else setPages([]);
+      if (productsResult.status === 'fulfilled') {
+        const edges = productsResult.value.data?.data?.products?.edges ?? [];
+        setProductOptions(edges.map((edge: any) => edge?.node).filter((node: any) => node?.id).map((node: any) => ({ value: String(node.id), label: String(node.title || 'Untitled product') })));
+      } else setProductOptions([]);
+      if (channelsResult.status === 'fulfilled') {
+        const edges = channelsResult.value.data?.data?.publications?.edges ?? [];
+        setPublicationOptions(edges.map((edge: any) => edge?.node).filter((node: any) => node?.id).map((node: any) => ({ value: String(node.id), label: String(node.catalog?.title || 'Shopify sales channel') })));
+      } else setPublicationOptions([]);
       setListError('');
     } catch (err) {
       setListError(errorMessage(err, 'Could not load publishing requests'));
@@ -138,10 +151,25 @@ export default function Publishing() {
     if (session.connected) void load();
   }, [session.connected, load]);
 
+  useEffect(() => {
+    const requestedId = Number((location.state as { selectedRequestId?: number } | null)?.selectedRequestId);
+    if (Number.isInteger(requestedId) && requestedId > 0) setSelectedId(requestedId);
+  }, [location.state]);
+
   const selected = useMemo(
     () => actions.find((a) => a.id === selectedId) ?? null,
     [actions, selectedId],
   );
+  const filteredActions = useMemo(
+    () => statusFilter === 'all' ? actions : actions.filter((action) => action.status === statusFilter),
+    [actions, statusFilter],
+  );
+  const queueCounts = useMemo(() => ({
+    pending: actions.filter((action) => action.status === 'pending_approval').length,
+    approved: actions.filter((action) => action.status === 'approved').length,
+    published: actions.filter((action) => action.status === 'published').length,
+    attention: actions.filter((action) => ['needs_review', 'failed'].includes(action.status)).length,
+  }), [actions]);
 
   const refreshOne = useCallback(async (id: number): Promise<PublishingAction | null> => {
     const res = await api.get(`/publishing/requests/${id}`);
@@ -153,20 +181,20 @@ export default function Publishing() {
   function buildPayload(): Record<string, any> | null {
     setFormError('');
     if (actionType === 'shopify_product_channels') {
-      if (!productId.startsWith('gid://shopify/Product/')) {
-        setFormError('Enter a Shopify product ID like gid://shopify/Product/123.');
+      if (!productOptions.some((product) => product.value === productId)) {
+        setFormError('Choose a product from your Shopify catalog.');
         return null;
       }
-      const ids = publicationIds.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+      const ids = selectedPublicationIds;
       if (ids.length < 1 || ids.length > 50) {
-        setFormError('Enter between 1 and 50 sales-channel IDs.');
+        setFormError('Select between 1 and 50 sales channels.');
         return null;
       }
-      if (ids.some((p) => !p.startsWith('gid://shopify/Publication/'))) {
-        setFormError('Each sales channel must be a gid://shopify/Publication/… ID.');
+      if (ids.some((id) => !id.startsWith('gid://shopify/Publication/'))) {
+        setFormError('One or more selected sales channels are invalid. Refresh and try again.');
         return null;
       }
-      return { product_id: productId.trim(), publication_ids: ids, publish };
+      return { product_id: productId, publication_ids: ids, publish };
     }
     const acct = Number(accountId);
     if (!Number.isInteger(acct) || acct < 1) {
@@ -211,7 +239,7 @@ export default function Publishing() {
 
   const resetDraft = useCallback(() => {
     setProductId('');
-    setPublicationIds('');
+    setSelectedPublicationIds([]);
     setPublish(true);
     setAccountId('');
     setMessage('');
@@ -317,8 +345,25 @@ export default function Publishing() {
                 />
                 {actionType === 'shopify_product_channels' && (
                   <>
-                    <TextField label="Product ID" value={productId} onChange={setProductId} autoComplete="off" placeholder="gid://shopify/Product/123" />
-                    <TextField label="Sales channel IDs" helpText="One or more gid://shopify/Publication/… IDs, separated by commas." value={publicationIds} onChange={setPublicationIds} autoComplete="off" multiline={2} />
+                    <Select
+                      label="Shopify product"
+                      options={productOptions.length ? [{ label: 'Choose a product…', value: '' }, ...productOptions] : [{ label: 'No products could be loaded', value: '' }]}
+                      value={productId}
+                      onChange={setProductId}
+                      disabled={!productOptions.length}
+                      helpText="Choose directly from your live Shopify catalog."
+                    />
+                    <BlockStack gap="200">
+                      <Text as="span" variant="bodyMd">Sales channels</Text>
+                      {publicationOptions.length ? publicationOptions.map((channel) => (
+                        <Checkbox
+                          key={channel.value}
+                          label={channel.label}
+                          checked={selectedPublicationIds.includes(channel.value)}
+                          onChange={(checked) => setSelectedPublicationIds((current) => checked ? [...current, channel.value] : current.filter((id) => id !== channel.value))}
+                        />
+                      )) : <Text as="p" tone="subdued">No Shopify sales channels are available for this store.</Text>}
+                    </BlockStack>
                     <Checkbox label="Publish to these channels (uncheck to unpublish)" checked={publish} onChange={setPublish} />
                   </>
                 )}
@@ -349,23 +394,53 @@ export default function Publishing() {
           <Card>
             <BlockStack gap="400">
               <InlineStack align="space-between" blockAlign="center">
-                <Text as="h2" variant="headingMd">Requests</Text>
+                <Text as="h2" variant="headingMd">Approval queue</Text>
                 <Button onClick={() => { setLoading(true); void load(); }} disabled={loading} accessibilityLabel="Refresh requests">Refresh</Button>
               </InlineStack>
+              <InlineGrid columns={{ xs: 2, md: 4 }} gap="300">
+                {([
+                  { label: 'Awaiting approval', value: queueCounts.pending },
+                  { label: 'Ready to execute', value: queueCounts.approved },
+                  { label: 'Published', value: queueCounts.published },
+                  { label: 'Needs attention', value: queueCounts.attention },
+                ]).map((item) => (
+                  <Box key={item.label} borderWidth="025" borderColor="border" borderRadius="200" padding="300">
+                    <BlockStack gap="100">
+                      <Text as="span" variant="bodySm" tone="subdued">{item.label}</Text>
+                      <Text as="p" variant="heading2xl">{item.value}</Text>
+                    </BlockStack>
+                  </Box>
+                ))}
+              </InlineGrid>
+              <Select
+                label="Filter queue"
+                options={[
+                  { label: `All requests (${actions.length})`, value: 'all' },
+                  { label: 'Awaiting approval', value: 'pending_approval' },
+                  { label: 'Ready to execute', value: 'approved' },
+                  { label: 'Published', value: 'published' },
+                  { label: 'Needs review', value: 'needs_review' },
+                  { label: 'Failed', value: 'failed' },
+                ]}
+                value={statusFilter}
+                onChange={setStatusFilter}
+              />
               {loading ? (
                 <SkeletonBodyText lines={4} />
               ) : listError ? (
                 <ErrorBanner message={listError} onRetry={() => { setListError(''); setLoading(true); void load(); }} />
               ) : actions.length === 0 ? (
                 <Text as="p" tone="subdued">No publishing requests yet. Create one above; it waits here for your approval before anything is published.</Text>
+              ) : filteredActions.length === 0 ? (
+                <Text as="p" tone="subdued">No requests match this status filter.</Text>
               ) : (
                 <BlockStack gap="300">
-                  {actions.map((a) => (
+                  {filteredActions.map((a) => (
                     <Box key={a.id} padding="300" borderWidth="025" borderColor="border" borderRadius="200">
                       <InlineStack align="space-between" blockAlign="center" gap="300" wrap={false}>
                         <BlockStack gap="050">
                           <Text as="span" variant="headingSm">{ACTION_LABELS[a.action_type]}</Text>
-                          <Text as="span" tone="subdued" variant="bodySm">{destinationSummary(a)} · {formatDateTime(a.created_at)}</Text>
+                          <Text as="span" tone="subdued" variant="bodySm">{destinationSummary(a, pages)} · {formatDateTime(a.created_at)}</Text>
                         </BlockStack>
                         <InlineStack gap="300" blockAlign="center">
                           <Badge tone={STATUS_TONES[a.status]}>{statusLabel(a.status)}</Badge>
@@ -397,15 +472,18 @@ export default function Publishing() {
 
                 <BlockStack gap="200">
                   <Text as="span" variant="headingSm">Destination</Text>
-                  <Text as="p">{ACTION_LABELS[selected.action_type]} — {destinationSummary(selected)}</Text>
+                  <Text as="p">{ACTION_LABELS[selected.action_type]} — {destinationSummary(selected, pages)}</Text>
                 </BlockStack>
 
                 <BlockStack gap="200">
-                  <Text as="span" variant="headingSm">Content to be published</Text>
+                  <Text as="span" variant="headingSm">Content preview</Text>
+                  {selected.action_type === 'meta_instagram' && /^https:\/\//i.test(str(selected.payload.image_url)) && (
+                    <img className="mia-thumb" src={str(selected.payload.image_url)} alt="Instagram post preview" />
+                  )}
                   {selected.action_type === 'shopify_product_channels' ? (
                     <BlockStack gap="100">
-                      <Text as="p"><Text as="span" fontWeight="semibold">Product: </Text>{str(selected.payload.product_id)}</Text>
-                      <Text as="p"><Text as="span" fontWeight="semibold">Channels: </Text>{asArray(selected.payload.publication_ids).map(String).join(', ')}</Text>
+                      <Text as="p"><Text as="span" fontWeight="semibold">Product: </Text>{productOptions.find((product) => product.value === str(selected.payload.product_id))?.label || str(selected.payload.product_id)}</Text>
+                      <Text as="p"><Text as="span" fontWeight="semibold">Channels: </Text>{asArray(selected.payload.publication_ids).map(String).map((id) => publicationOptions.find((channel) => channel.value === id)?.label || id).join(', ')}</Text>
                       <Text as="p"><Text as="span" fontWeight="semibold">Action: </Text>{selected.payload.publish === false ? 'Unpublish' : 'Publish'}</Text>
                     </BlockStack>
                   ) : selected.action_type === 'meta_facebook' ? (

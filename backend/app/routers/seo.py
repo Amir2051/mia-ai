@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -35,6 +35,17 @@ class ApplyRequest(ProductRequest):
 
 
 class GenerateRequest(ProductRequest):
+    model: Optional[str] = None
+
+
+class CampaignBrief(BaseModel):
+    objective: Literal["awareness", "traffic", "sales", "launch", "engagement"] = "sales"
+    audience: str = Field(default="", max_length=300)
+    tone: Literal["warm", "premium", "playful", "educational", "direct"] = "warm"
+
+
+class MarketingGenerateRequest(ProductRequest):
+    brief: CampaignBrief = Field(default_factory=CampaignBrief)
     model: Optional[str] = None
 
 
@@ -549,7 +560,7 @@ async def generate_product_creative(
 
 @router.post("/full-campaign")
 async def generate_full_campaign(
-    body: GenerateRequest,
+    body: MarketingGenerateRequest,
     current: CurrentUser = Depends(get_current_shop),
     db=Depends(get_db),
 ):
@@ -566,7 +577,7 @@ async def generate_full_campaign(
         # These are independent, read-only AI generations. Run them concurrently so
         # two slow provider responses don't stack up against Cloudflare's 120s limit.
         seo_task = SEOService(ai).generate(product, model=body.model, merchant_notes=notes)
-        marketing_task = generate_marketing(ai, product, model=body.model, merchant_notes=notes)
+        marketing_task = generate_marketing(ai, product, model=body.model, merchant_notes=notes, campaign_brief=body.brief.model_dump())
         (seo_result, seo_model, seo_latency), (marketing_result, marketing_model, marketing_latency) = await asyncio.gather(
             seo_task,
             marketing_task,
@@ -614,6 +625,7 @@ async def generate_full_campaign(
             "image_error": image_error,
             "image_enhancement_source": image_status_source,
             "image_retry_after_seconds": marketing_result.image_retry_after_seconds,
+            "campaign_brief": body.brief.model_dump(),
             "models": {"seo": seo_model, "marketing": marketing_model, "image": image_model},
             "latency_ms": round(seo_latency + marketing_latency + (image_latency or 0), 2),
         },
@@ -653,7 +665,7 @@ async def _merchant_notes(db, shop) -> list[str]:
 
 @router.post("/marketing")
 async def generate_product_marketing(
-    body: GenerateRequest,
+    body: MarketingGenerateRequest,
     current: CurrentUser = Depends(get_current_shop),
     db=Depends(get_db),
 ):
@@ -666,7 +678,7 @@ async def generate_product_marketing(
         product = await _get_product(client, body.product_id)
         if not await _billing.is_entitled(client):
             raise HTTPException(status_code=402, detail="An active Mia AI subscription is required. Open the Billing page to subscribe.")
-        result, model, latency = await generate_marketing(OpenRouterService(), product, model=body.model, merchant_notes=notes)
+        result, model, latency = await generate_marketing(OpenRouterService(), product, model=body.model, merchant_notes=notes, campaign_brief=body.brief.model_dump())
     except ShopifyAPIError as exc:
         _shopify_error(exc)
     except OpenRouterError as exc:
@@ -693,6 +705,7 @@ async def generate_product_marketing(
             "model": model,
             "latency_ms": round(latency, 2),
             "channels": ["facebook", "instagram", "email"],
+            "campaign_brief": body.brief.model_dump(),
         },
     )
     return {"product": product, "result": result.model_dump(), "model": model, "latency_ms": round(latency, 2), "audit_recorded": audit_recorded}

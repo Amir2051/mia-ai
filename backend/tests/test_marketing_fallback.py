@@ -23,6 +23,16 @@ def test_fallback_is_product_grounded_and_distinct():
     assert c["email"]["subject"] and len(c["email"]["body"]) > 40
 
 
+def test_fallback_respects_campaign_objective_and_brand_tone():
+    product = {**PRODUCT, "onlineStoreUrl": "https://store.example/products/lamp"}
+    awareness = build_fallback_campaign(product, {"objective": "awareness", "tone": "educational", "audience": "Home office workers"})
+    assert awareness["facebook"]["copy"].startswith("Learn more about Aurora Desk Lamp")
+    assert awareness["facebook"]["cta"] == "Learn More"
+    sales = build_fallback_campaign(product, {"objective": "sales", "tone": "playful"})
+    assert sales["facebook"]["copy"].startswith("Curious about Aurora Desk Lamp?")
+    assert sales["facebook"]["cta"] == "Shop Now"
+
+
 def test_fallback_handles_missing_fields_without_inventing():
     c = build_fallback_campaign({"title": "Mystery Item"})
     assert c["facebook"]["copy"] and c["instagram"]["copy"] and c["tiktok"]["copy"]

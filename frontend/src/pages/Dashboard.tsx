@@ -73,6 +73,7 @@ type MiaContext = {
   available?: { products?: boolean };
 };
 type Insight = { title: string; description: string; tone: 'critical' | 'warning' | 'success' | 'info' };
+type PublishingActionSummary = { id: number; status: string; action_type: string; created_at?: string | null };
 
 function changeLabel(value: number | null | undefined): string {
   if (value == null) return 'No baseline';
@@ -91,6 +92,8 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [context, setContext] = useState<MiaContext | null>(null);
+  const [publishingActions, setPublishingActions] = useState<PublishingActionSummary[]>([]);
+  const [publishingError, setPublishingError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
@@ -98,8 +101,8 @@ export default function Dashboard() {
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    Promise.allSettled([api.get('/analytics/'), api.get('/mia/context')])
-      .then(([analytics, mia]) => {
+    Promise.allSettled([api.get('/analytics/'), api.get('/mia/context'), api.get('/publishing/requests')])
+      .then(([analytics, mia, publishing]) => {
         if (analytics.status === 'fulfilled') setSummary(analytics.value.data as Summary);
         else setError('We could not load your Shopify sales right now.');
         if (mia.status === 'fulfilled') {
@@ -110,6 +113,13 @@ export default function Dashboard() {
             : null);
         } else {
           setContextError('Product inventory could not be loaded from Shopify.');
+        }
+        if (publishing.status === 'fulfilled') {
+          const rows = publishing.value.data?.actions;
+          setPublishingActions(Array.isArray(rows) ? rows as PublishingActionSummary[] : []);
+          setPublishingError(null);
+        } else {
+          setPublishingError('Publishing queue is temporarily unavailable.');
         }
       })
       .finally(() => setLoading(false));
@@ -127,6 +137,9 @@ export default function Dashboard() {
   const topProducts = summary?.top_products ?? [];
   const lowStock = context?.low_stock ?? [];
   const comparison = summary?.period_comparison;
+  const pendingApprovals = publishingActions.filter((action) => action.status === 'pending_approval').length;
+  const approvedToPublish = publishingActions.filter((action) => action.status === 'approved').length;
+  const needsReview = publishingActions.filter((action) => action.status === 'needs_review').length;
   const insights: Insight[] = [];
   const netSalesChange = comparison?.change_percent.net_sales;
   const orderChange = comparison?.change_percent.orders;
@@ -262,6 +275,46 @@ export default function Dashboard() {
             </BlockStack>
           </Card>
         )}
+
+        <Card>
+          <BlockStack gap="300">
+            <InlineStack align="space-between" blockAlign="center" gap="300" wrap>
+              <BlockStack gap="050">
+                <Text as="h2" variant="headingMd">Publishing workspace</Text>
+                <Text as="p" variant="bodySm" tone="subdued">Review drafts and complete approved publishing actions.</Text>
+              </BlockStack>
+              <Button variant="primary" onClick={() => navigate('/publishing')}>Open Publishing</Button>
+            </InlineStack>
+            {publishingError ? (
+              <Banner tone="warning" title="Publishing queue unavailable"><Text as="p">{publishingError}</Text></Banner>
+            ) : (
+              <InlineGrid columns={{ xs: 1, md: 3 }} gap="300">
+                <Box borderColor="border" borderWidth="025" borderRadius="200" padding="300">
+                  <BlockStack gap="100">
+                    <Text as="span" variant="bodySm" tone="subdued">Awaiting approval</Text>
+                    <Text as="p" variant="heading2xl">{pendingApprovals}</Text>
+                  </BlockStack>
+                </Box>
+                <Box borderColor="border" borderWidth="025" borderRadius="200" padding="300">
+                  <BlockStack gap="100">
+                    <Text as="span" variant="bodySm" tone="subdued">Approved · ready to execute</Text>
+                    <Text as="p" variant="heading2xl">{approvedToPublish}</Text>
+                  </BlockStack>
+                </Box>
+                <Box borderColor="border" borderWidth="025" borderRadius="200" padding="300">
+                  <BlockStack gap="100">
+                    <Text as="span" variant="bodySm" tone="subdued">Needs manual review</Text>
+                    <Text as="p" variant="heading2xl">{needsReview}</Text>
+                  </BlockStack>
+                </Box>
+              </InlineGrid>
+            )}
+            {loading && !publishingError && <Text as="p" variant="bodySm" tone="subdued">Loading publishing queue…</Text>}
+            {!loading && !publishingError && pendingApprovals + approvedToPublish + needsReview === 0 && (
+              <Text as="p" variant="bodySm" tone="subdued">No publishing actions need attention. New campaign submissions will appear here.</Text>
+            )}
+          </BlockStack>
+        </Card>
 
         <Card>
           <BlockStack gap="300">

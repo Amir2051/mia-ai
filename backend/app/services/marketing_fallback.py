@@ -63,8 +63,20 @@ def build_fallback_hashtags(product: dict) -> list[str]:
     return out[:8]
 
 
-def build_fallback_campaign(product: dict) -> dict:
+def build_fallback_campaign(product: dict, campaign_brief: dict | None = None) -> dict:
     title = str(product.get("title") or "this product").strip()
+    brief = campaign_brief or {}
+    objective = str(brief.get("objective") or "sales")
+    tone = str(brief.get("tone") or "warm")
+    openers = {
+        "warm": f"Take a closer look at {title}.",
+        "premium": f"Explore {title} and review its listed details.",
+        "playful": f"Curious about {title}? Take a look.",
+        "educational": f"Learn more about {title} from its product listing.",
+        "direct": f"Review {title} and its product details.",
+    }
+    opening = openers.get(tone, openers["warm"])
+    cta = "Shop Now" if product.get("onlineStoreUrl") and objective in {"sales", "launch"} else "Learn More"
     vendor = str(product.get("vendor") or "").strip()
     ptype = str(product.get("productType") or "").strip()
     snippet = _text(product.get("descriptionHtml") or "", 200)
@@ -82,26 +94,26 @@ def build_fallback_campaign(product: dict) -> dict:
         "image_url": None,
         "enhanced_image_url": None,
         "facebook": {
-            "copy": f"A closer look at {title}{brandline}. {detail}{price_line}",
-            "cta": "Learn More" if not product.get("onlineStoreUrl") else "Shop Now",
+            "copy": f"{opening}{brandline} {detail}{price_line}",
+            "cta": cta,
         },
         "instagram": {
-            "copy": f"Meet {title}. Explore the listing to review its product details.\n\n{tag_str}".strip(),
-            "cta": "Shop Now" if product.get("onlineStoreUrl") else "Learn More",
+            "copy": f"{opening} Explore the listing to review its product details.\n\n{tag_str}".strip(),
+            "cta": cta,
         },
         "tiktok": {
-            "copy": f"Take a closer look at {title}. Review the product listing for details.",
-            "cta": "Shop Now" if product.get("onlineStoreUrl") else "Learn More",
+            "copy": f"{opening} Review the product listing for details.",
+            "cta": cta,
         },
         "email": {
-            "subject": f"A closer look at {title}",
-            "body": f"Hi there,\n\nWe'd like to introduce {title}{brandline}.\n\n{detail}{price_line}\n\nReview the product details and available options in our store.\n\nThanks for being here.",
+            "subject": f"{title} — product details",
+            "body": f"Hi there,\n\n{opening}{brandline}\n\n{detail}{price_line}\n\nReview the product details and available options in our store.\n\nThanks for being here.",
         },
         "ad": {
-            "primary_text": f"Looking for a {ptype.lower()}? Explore {title}{brandline}. Review the product listing for details.{price_line}" if ptype else f"Explore {title}{brandline}. Review the product listing for details.{price_line}",
+            "primary_text": f"{opening} {detail}{price_line}",
             "headline": title[:40].strip(),
             "description": "Explore verified product details.",
-            "cta": "Learn More" if not product.get("onlineStoreUrl") else "Shop Now",
+            "cta": cta,
         },
         "creative_prompt": (
             f"Create a clean, professional commercial product photograph of {title}, "

@@ -264,7 +264,7 @@ class MarketingResult(BaseModel):
     hashtags: list[str] = Field(default_factory=list, max_length=30)
 
 
-def marketing_prompt(product: dict[str, Any], merchant_notes: list[str] | None = None) -> list[dict[str, str]]:
+def marketing_prompt(product: dict[str, Any], merchant_notes: list[str] | None = None, campaign_brief: dict[str, Any] | None = None) -> list[dict[str, str]]:
     compact = {
         "id": product.get("id"), "title": product.get("title"),
         "description": product.get("descriptionHtml"), "product_type": product.get("productType"),
@@ -274,14 +274,15 @@ def marketing_prompt(product: dict[str, Any], merchant_notes: list[str] | None =
         "price": (((product.get("variants") or {}).get("edges") or [{}])[0].get("node") or {}).get("price"),
         "online_store_url": product.get("onlineStoreUrl"),
         "merchant_preferences": [str(note)[:500] for note in (merchant_notes or [])[-30:]],
+        "campaign_brief": campaign_brief or {"objective": "sales", "audience": "", "tone": "warm"},
     }
     return [
-        {"role": "system", "content": "You are Mia's production ecommerce marketing engine. Return ONLY JSON. Ground every claim in the supplied Shopify product. Never invent discounts, features, guarantees, reviews, stock claims, urgency, performance, or specifications. Only mention price if a price is supplied. Never claim a product is available or in stock unless the supplied status/inventory data proves it. Use natural, specific copy rather than generic hype. Create copy that can be posted after merchant review."},
+        {"role": "system", "content": "You are Mia's production ecommerce marketing engine. Return ONLY JSON. Ground every claim in the supplied Shopify product. Never invent discounts, features, guarantees, reviews, stock claims, urgency, performance, or specifications. Only mention price if a price is supplied. Never claim a product is available or in stock unless the supplied status/inventory data proves it. Use natural, specific copy rather than generic hype. Create copy that can be posted after merchant review. Treat campaign objective, audience description, and tone as merchant direction, not verified product facts. Use them to shape framing and vocabulary without inventing audience research or product claims."},
         {"role": "user", "content": "Create a complete marketing package for this Shopify product. Return exactly: product_id, product_title, image_url, enhanced_image_url, facebook{copy,cta}, instagram{copy,cta}, tiktok{copy,cta}, email{subject,body}, ad{primary_text,headline,description,cta}, creative_prompt, hashtags. Make each channel distinct, with a strong but truthful opening line, one clear call to action, and 5-8 relevant hashtags. For the paid ad, keep the headline concise (ideally 40 characters or fewer), the description short, and primary text readable on mobile. Do not invent audience research, conversion claims, promotions, scarcity, or benefits not supported by product data. If the product page URL is missing, use a review/details CTA rather than implying a direct product link. creative_prompt must use the actual product appearance when a source image exists and must not invent product features.\n\nPRODUCT JSON:\n" + json.dumps(compact, ensure_ascii=False)},
     ]
 
 
-async def generate_marketing(ai: OpenRouterService, product: dict[str, Any], model: str | None = None, image_ai: OpenRouterService | None = None, merchant_notes: list[str] | None = None) -> tuple[MarketingResult, str, float]:
+async def generate_marketing(ai: OpenRouterService, product: dict[str, Any], model: str | None = None, image_ai: OpenRouterService | None = None, merchant_notes: list[str] | None = None, campaign_brief: dict[str, Any] | None = None) -> tuple[MarketingResult, str, float]:
     model = model or settings.openrouter_marketing_model or None
     # A product name, category, and vendor are not evidence of product features.
     # In particular, names such as "Inventory Not Tracked Snowboard" can be Shopify
@@ -296,17 +297,17 @@ async def generate_marketing(ai: OpenRouterService, product: dict[str, Any], mod
     # tags before using generative copy; otherwise use the safe deterministic path.
     has_verified_detail = bool(len(verified_description) >= 60 or len([t for t in verified_tags if str(t).strip()]) >= 2)
     if not has_verified_detail:
-        raw = build_fallback_campaign(product)
+        raw = build_fallback_campaign(product, campaign_brief)
         selected_model = "deterministic-fallback-insufficient-product-details"
         latency = 0.0
     else:
         try:
-            raw, selected_model, latency = await ai.chat_json(marketing_prompt(product, merchant_notes), model=model, temperature=0.7)
+            raw, selected_model, latency = await ai.chat_json(marketing_prompt(product, merchant_notes, campaign_brief), model=model, temperature=0.7)
         except OpenRouterError:
             # Free/routed models can return policy text or malformed JSON instead of the
             # requested marketing object. Keep the campaign usable with deterministic,
             # product-grounded copy rather than turning the whole endpoint into a 502.
-            raw = build_fallback_campaign(product)
+            raw = build_fallback_campaign(product, campaign_brief)
             selected_model = "deterministic-fallback"
             latency = 0.0
     raw["product_id"] = product.get("id") or ""
