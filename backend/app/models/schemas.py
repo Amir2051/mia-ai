@@ -4,7 +4,7 @@ Application data models.
 These models store app-specific data only. Shopify data is fetched via API adapters.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlalchemy import (
@@ -16,6 +16,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Date,
     Text,
     UniqueConstraint,
 )
@@ -235,3 +236,27 @@ class PublishingAction(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class CampaignAttribution(Base):
+    """PII-minimized, daily aggregate of Shopify orders carrying campaign UTMs."""
+    __tablename__ = "campaign_attribution"
+    __table_args__ = (
+        UniqueConstraint(
+            "shop_id", "attribution_date", "campaign", "source", "medium", "currency",
+            name="uq_campaign_attribution_daily_key",
+        ),
+        Index("ix_campaign_attribution_shop_date", "shop_id", "attribution_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id", ondelete="CASCADE"), nullable=False)
+    attribution_date: Mapped[date] = mapped_column(Date, nullable=False)
+    campaign: Mapped[str] = mapped_column(String(120), nullable=False)
+    source: Mapped[str] = mapped_column(String(80), nullable=False)
+    medium: Mapped[str] = mapped_column(String(80), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    attributed_orders: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    attributed_order_value: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)

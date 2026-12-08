@@ -293,3 +293,26 @@ def test_shopify_rejection_uses_supported_http_status_constant(client, monkeypat
         client.app.dependency_overrides.clear()
     assert response.status_code == 422
     assert "Shopify rejected" in response.json()["detail"]
+
+
+
+def test_campaign_tracking_url_contains_campaign_utms_without_changing_storefront_url():
+    from urllib.parse import parse_qs, urlparse
+    from app.routers.seo import _campaign_tracking
+    tracking = _campaign_tracking({"id": "gid://shopify/Product/123", "onlineStoreUrl": "https://store.example/products/garden-kit?variant=456"})
+    assert tracking is not None
+    parsed = urlparse(tracking["url"])
+    query = parse_qs(parsed.query)
+    assert parsed.scheme == "https"
+    assert parsed.netloc == "store.example"
+    assert query["variant"] == ["456"]
+    assert query["utm_source"] == ["mia"]
+    assert query["utm_medium"] == ["social"]
+    assert query["utm_campaign"] == [tracking["campaign_id"]]
+    assert query["utm_content"] == ["123"]
+
+
+def test_campaign_tracking_url_is_unavailable_without_public_https_product_url():
+    from app.routers.seo import _campaign_tracking
+    assert _campaign_tracking({"onlineStoreUrl": "http://store.example/product"}) is None
+    assert _campaign_tracking({"onlineStoreUrl": None}) is None

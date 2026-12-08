@@ -4,6 +4,8 @@ import asyncio
 import json
 from datetime import timezone
 from typing import Any, Literal, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -632,6 +634,7 @@ async def generate_full_campaign(
     )
     return {
         "product": product,
+        "campaign_tracking": _campaign_tracking(product),
         "audit_recorded": campaign_audit_recorded,
         "seo": seo_result.model_dump(),
         "marketing": marketing_result.model_dump(),
@@ -649,6 +652,30 @@ async def generate_full_campaign(
     }
 
 
+
+
+def _campaign_tracking(product: dict[str, Any]) -> Optional[dict[str, str]]:
+    """Create a copyable first-party UTM URL without changing the Shopify product."""
+    destination = product.get("onlineStoreUrl")
+    if not isinstance(destination, str) or not destination.startswith("https://"):
+        return None
+    parts = urlsplit(destination)
+    if not parts.netloc or parts.username or parts.password:
+        return None
+    campaign_id = f"mia-{uuid4().hex[:12]}"
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query.update({
+        "utm_source": "mia",
+        "utm_medium": "social",
+        "utm_campaign": campaign_id,
+        "utm_content": str(product.get("id") or "").rsplit("/", 1)[-1][:32],
+    })
+    return {
+        "campaign_id": campaign_id,
+        "source": "mia",
+        "medium": "social",
+        "url": urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)),
+    }
 
 
 async def _merchant_notes(db, shop) -> list[str]:
@@ -708,4 +735,4 @@ async def generate_product_marketing(
             "campaign_brief": body.brief.model_dump(),
         },
     )
-    return {"product": product, "result": result.model_dump(), "model": model, "latency_ms": round(latency, 2), "audit_recorded": audit_recorded}
+    return {"product": product, "result": result.model_dump(), "campaign_tracking": _campaign_tracking(product), "model": model, "latency_ms": round(latency, 2), "audit_recorded": audit_recorded}

@@ -17,7 +17,7 @@ def test_analytics_endpoint_returns_paid_net_sales_and_pushes_date_filter(client
                 db.add(Shop(
                     shop_domain=shop_domain,
                     access_token_encrypted="test-placeholder",
-                    scope="read_orders",
+                    scope="read_orders,read_all_orders",
                     is_active=True,
                 ))
                 await db.commit()
@@ -177,3 +177,41 @@ def test_analytics_endpoint_exposes_period_comparison_for_default_dashboard(clie
     assert comparison["current"]["net_sales"] == 80.0
     assert comparison["previous"]["net_sales"] == 45.0
     assert comparison["change_percent"]["net_sales"] == 77.8
+
+
+
+def test_campaign_attribution_endpoint_is_shop_scoped_and_date_filtered(client):
+    from datetime import date
+    from app.auth.dependencies import CurrentUser, get_optional_shop
+    from app.models.database import AsyncSessionLocal
+    from app.models.schemas import CampaignAttribution, Shop
+
+    domain = "mia-campaign-attribution-api.myshopify.com"
+    async def seed():
+        async with AsyncSessionLocal() as db:
+            shop = Shop(shop_domain=domain, access_token_encrypted="placeholder", scope="read_orders", is_active=True)
+            other = Shop(shop_domain="other-campaign-shop.myshopify.com", access_token_encrypted="placeholder", scope="read_orders", is_active=True)
+            db.add_all([shop, other])
+            await db.flush()
+            db.add_all([
+                CampaignAttribution(shop_id=shop.id, attribution_date=date(2026, 12, 8), campaign="mia-campaign-a", source="mia", medium="social", currency="USD", attributed_orders=2, attributed_order_value=50),
+                CampaignAttribution(shop_id=shop.id, attribution_date=date(2026, 11, 1), campaign="older-campaign", source="mia", medium="social", currency="USD", attributed_orders=1, attributed_order_value=15),
+                CampaignAttribution(shop_id=other.id, attribution_date=date(2026, 12, 8), campaign="other-tenant", source="mia", medium="social", currency="USD", attributed_orders=99, attributed_order_value=999),
+            ])
+            await db.commit()
+
+    asyncio.run(seed())
+    async def authenticated_shop():
+        return CurrentUser(shop_domain=domain)
+    client.app.dependency_overrides[get_optional_shop] = authenticated_shop
+    try:
+        response = client.get("/api/analytics/campaign-attribution?start=2026-12-01&end=2026-12-31")
+    finally:
+        client.app.dependency_overrides.pop(get_optional_shop, None)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert len(payload["rows"]) == 1
+    assert payload["rows"][0]["campaign"] == "mia-campaign-a"
+    assert payload["rows"][0]["attributed_orders"] == 2
+    assert payload["rows"][0]["attributed_order_value"] == 50.0
+    assert "causality" in payload["limitations"]

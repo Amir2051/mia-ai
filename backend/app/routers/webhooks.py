@@ -2,14 +2,19 @@ import base64
 import hashlib
 import hmac
 import json
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Optional
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import get_db
-from app.models.schemas import AppSetting, AuditLog, ProductImport, Shop, ShopSession, SyncJob, WebhookEvent
+from app.models.schemas import AppSetting, AuditLog, CampaignAttribution, ProductImport, Shop, ShopSession, SyncJob, WebhookEvent
 from app.security.rls import set_shop_context
 from app.shopify.config import settings
 
@@ -105,6 +110,92 @@ def _extract_event_id(payload_json: str) -> Optional[str]:
     return None
 
 
+def _campaign_utm_values(payload: dict) -> Optional[dict]:
+    """Extract only bounded campaign tags; never retain landing URLs or PII."""
+    for field in ("landing_site", "referring_site"):
+        raw_url = payload.get(field)
+        if not isinstance(raw_url, str) or not raw_url:
+            continue
+        try:
+            values = parse_qs(urlparse(raw_url).query, keep_blank_values=False)
+        except ValueError:
+            continue
+        campaign = (values.get("utm_campaign") or values.get("utm_id") or [""])[0].strip()
+        if not campaign:
+            continue
+        source = (values.get("utm_source") or [""])[0].strip()
+        medium = (values.get("utm_medium") or [""])[0].strip()
+        if not source or not medium:
+            continue
+        # Avoid accepting unbounded or control-character values from a URL.
+        def clean_value(value: str, limit: int) -> str:
+            return "".join(ch for ch in value if ch.isprintable()).strip()[:limit]
+
+        campaign, source, medium = clean_value(campaign, 120), clean_value(source, 80), clean_value(medium, 80)
+        if campaign and source and medium:
+            return {"campaign": campaign, "source": source, "medium": medium}
+    return None
+
+
+async def _record_campaign_order(db: AsyncSession, shop: Shop, payload: dict) -> None:
+    tags = _campaign_utm_values(payload)
+    if not tags:
+        return
+    currency = str(payload.get("currency") or "").upper().strip()
+    if len(currency) != 3 or not currency.isalpha() or payload.get("total_price") is None:
+        return
+    try:
+        amount = Decimal(str(payload.get("total_price")))
+        if not amount.is_finite() or amount < 0:
+            return
+    except (InvalidOperation, ValueError, TypeError):
+        return
+    raw_created = payload.get("created_at")
+    try:
+        created = datetime.fromisoformat(str(raw_created).replace("Z", "+00:00")) if raw_created else datetime.now(timezone.utc)
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        day = created.astimezone(timezone.utc).date()
+    except ValueError:
+        day = datetime.now(timezone.utc).date()
+
+    values = {
+        "shop_id": shop.id, "attribution_date": day, **tags, "currency": currency,
+        "attributed_orders": 1, "attributed_order_value": amount,
+        "updated_at": datetime.now(timezone.utc).replace(tzinfo=None),
+    }
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    if dialect == "postgresql":
+        statement = pg_insert(CampaignAttribution).values(**values)
+    elif dialect == "sqlite":
+        statement = sqlite_insert(CampaignAttribution).values(**values)
+    else:
+        existing = await db.execute(select(CampaignAttribution).where(
+            CampaignAttribution.shop_id == shop.id,
+            CampaignAttribution.attribution_date == day,
+            CampaignAttribution.campaign == tags["campaign"],
+            CampaignAttribution.source == tags["source"],
+            CampaignAttribution.medium == tags["medium"],
+            CampaignAttribution.currency == currency,
+        ))
+        row = existing.scalar_one_or_none()
+        if row:
+            row.attributed_orders += 1
+            row.attributed_order_value += amount
+        else:
+            db.add(CampaignAttribution(**values))
+        return
+    statement = statement.on_conflict_do_update(
+        index_elements=["shop_id", "attribution_date", "campaign", "source", "medium", "currency"],
+        set_={
+            "attributed_orders": CampaignAttribution.attributed_orders + 1,
+            "attributed_order_value": CampaignAttribution.attributed_order_value + amount,
+            "updated_at": values["updated_at"],
+        },
+    )
+    await db.execute(statement)
+
+
 async def _process_event(db: AsyncSession, shop: Optional[Shop], topic: str, payload: dict) -> None:
     if not shop:
         return
@@ -166,6 +257,8 @@ async def _process_event(db: AsyncSession, shop: Optional[Shop], topic: str, pay
         entity_type = "app_subscription"
         entity_id = str(sub.get("admin_graphql_api_id") or sub.get("id") or "") or None
     else:
+        if topic == "orders/create":
+            await _record_campaign_order(db, shop, payload)
         object_key = "product" if topic.startswith("products/") else "order"
         raw_id = payload.get("id") or payload.get(f"{object_key}_id")
         action = f"shopify.{topic.replace('/', '.') }"
